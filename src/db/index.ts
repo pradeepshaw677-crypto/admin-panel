@@ -20,20 +20,57 @@ import { CONTENT_KINDS, ContentKind, DEFAULT_CONTENT } from '../data/siteContent
  * client could not open file: URLs, which made the documented local fallback
  * crash every auth request when TURSO_DATABASE_URL was absent.
  */
-const url =
-  process.env.TURSO_DATABASE_URL ||
-  process.env.DATABASE_URL ||
-  'file:apnabazar.db';
-const authToken = process.env.TURSO_AUTH_TOKEN || process.env.DATABASE_AUTH_TOKEN;
+/**
+ * Hosting panels label the Turso credentials differently (TURSO_DATABASE_URL,
+ * DATABASE_URL, LIBSQL_URL, AUTH_TOKEN, ...). Resolve both values from any of
+ * those names so a deploy never breaks because of a label mismatch.
+ */
+function pickDatabaseUrl(): string {
+  const named =
+    process.env.TURSO_DATABASE_URL ||
+    process.env.DATABASE_URL ||
+    process.env.LIBSQL_DATABASE_URL ||
+    process.env.TURSO_DB_URL ||
+    process.env.TURSO_URL ||
+    process.env.LIBSQL_URL;
+  if (named && named.trim()) return named.trim();
+  for (const value of Object.values(process.env)) {
+    if (typeof value === 'string' && /^libsql:\/\//i.test(value.trim())) return value.trim();
+  }
+  return 'file:apnabazar.db';
+}
 
-if (!process.env.TURSO_DATABASE_URL && !process.env.DATABASE_URL) {
+function pickAuthToken(): string | undefined {
+  const named =
+    process.env.TURSO_AUTH_TOKEN ||
+    process.env.DATABASE_AUTH_TOKEN ||
+    process.env.LIBSQL_AUTH_TOKEN ||
+    process.env.TURSO_TOKEN ||
+    process.env.AUTH_TOKEN;
+  if (named && named.trim()) return named.trim();
+
+  const keys = Object.keys(process.env).filter((key) => /token/i.test(key) && process.env[key]);
+  const fallback =
+    keys.find((key) => /turso/i.test(key)) ||
+    keys.find((key) => /libsql/i.test(key)) ||
+    keys.find((key) => /database|db_/i.test(key)) ||
+    keys.find((key) => /auth/i.test(key));
+  return fallback ? process.env[fallback] : undefined;
+}
+
+const url = pickDatabaseUrl();
+const authToken = pickAuthToken();
+
+if (url.startsWith('file:')) {
   const message =
-    '[db] No TURSO_DATABASE_URL configured. Using local file:apnabazar.db (data is lost on redeploy).';
+    '[db] No Turso URL found in the environment. Using local file:apnabazar.db (data is lost on redeploy).';
   if (process.env.NODE_ENV === 'production') {
-    console.error(`${message} Configure TURSO_DATABASE_URL and TURSO_AUTH_TOKEN before going live.`);
+    console.error(`${message} Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN before going live.`);
   } else {
     console.warn(message);
   }
+} else if (!authToken) {
+  console.error('[db] Turso URL is set but no auth token was found. Add TURSO_AUTH_TOKEN (or AUTH_TOKEN).');
 }
 
 export const client = createClient({
