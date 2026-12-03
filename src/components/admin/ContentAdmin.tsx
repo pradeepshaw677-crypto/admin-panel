@@ -381,17 +381,20 @@ export const ContentAdmin: React.FC = () => {
 
   const removeItem = async () => {
     if (!deleteTarget) return;
+    const target = deleteTarget;
+    // Optimistic: remove from the grid immediately so delete feels instant.
+    setDeleteTarget(null);
+    setItems((prev) => ({
+      ...prev,
+      [activeKind]: prev[activeKind].filter((item) => item.id !== target.id),
+    }));
     setBusy(true);
     try {
-      await adminApi.deleteContent(activeKind, deleteTarget.id);
-      setItems((prev) => ({
-        ...prev,
-        [activeKind]: prev[activeKind].filter((item) => item.id !== deleteTarget.id),
-      }));
+      await adminApi.deleteContent(activeKind, target.id);
       notify('Deleted.');
-      setDeleteTarget(null);
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not delete.', 'error');
+      await load(activeKind, true);
     } finally {
       setBusy(false);
     }

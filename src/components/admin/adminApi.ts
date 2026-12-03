@@ -261,6 +261,12 @@ export const adminApi = {
       method: 'DELETE',
     });
   },
+  bulkDeleteProducts(ids: string[]) {
+    return adminRequest<{ success: boolean; deleted: number }>('/api/admin/products/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    });
+  },
   deleteAllProducts() {
     return adminRequest<{ success: boolean; deleted: number }>('/api/admin/products', {
       method: 'DELETE',

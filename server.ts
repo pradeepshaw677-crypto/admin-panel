@@ -3460,6 +3460,29 @@ app.delete(
   }),
 );
 
+app.post(
+  "/api/admin/products/bulk-delete",
+  requireAdmin,
+  noStore,
+  asyncHandler(async (req, res) => {
+    const body = (req.body || {}) as { ids?: unknown };
+    const ids = Array.isArray(body.ids)
+      ? Array.from(new Set(body.ids.map((value) => safeId(value, 80)).filter((value): value is string => Boolean(value))))
+      : [];
+    if (ids.length === 0) throw new HttpError(400, "Select at least one product to delete.");
+    if (ids.length > 200) throw new HttpError(400, "Maximum 200 products can be deleted at once.");
+    // Values are bound as placeholders, so the IN list stays injection-safe.
+    const placeholders = ids.map(() => "?").join(", ");
+    const result = await client.execute({
+      sql: `DELETE FROM products WHERE id IN (${placeholders})`,
+      args: ids,
+    });
+    invalidateCatalogCache();
+    await auditAdmin(req, "product.bulkDelete", { requested: ids.length, deleted: result.rowsAffected });
+    res.json({ success: true, deleted: result.rowsAffected });
+  }),
+);
+
 app.delete(
   "/api/admin/products",
   requireAdmin,

@@ -4,10 +4,13 @@
  * the browser, and the backend re-validates file type and size before upload.
  */
 
+import { compressImage, type CompressionResult } from "./imageCompress";
+
 export const CLOUDINARY_CLOUD_NAME = "apnabazar-cdn";
 
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
-const ALLOWED_FILE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+// Anything up to 25 MB from the phone gallery is accepted and compressed in the
+// browser down to ~100–200 KB before upload. The backend still re-validates.
+const MAX_SOURCE_BYTES = 25 * 1024 * 1024;
 
 export function getCloudinaryUrl(
   urlOrPublicId: string,
@@ -119,18 +122,30 @@ export async function getSignedUploadParams(folder: string = "reviews"): Promise
 export async function uploadToCloudinary(
   fileOrBase64: File | string,
   folder: string = "reviews"
-): Promise<{ url: string; publicId: string }> {
+): Promise<{
+  url: string;
+  publicId: string;
+  originalBytes: number;
+  uploadedBytes: number;
+  compression?: CompressionResult;
+}> {
+  let compression: CompressionResult | undefined;
+  let uploadSource: File | string = fileOrBase64;
+
   if (fileOrBase64 instanceof File) {
-    if (!ALLOWED_FILE_TYPES.includes(fileOrBase64.type)) {
-      throw new Error("Only JPEG, PNG or WebP images are allowed.");
+    if (!fileOrBase64.type.startsWith("image/")) {
+      throw new Error("Only image files can be uploaded.");
     }
-    if (fileOrBase64.size > MAX_UPLOAD_BYTES) {
-      throw new Error("Image must be smaller than 5 MB.");
+    if (fileOrBase64.size > MAX_SOURCE_BYTES) {
+      throw new Error("Image must be smaller than 25 MB.");
     }
+    // Resize + re-encode in the browser: 5–7 MB photos become ~100–200 KB.
+    compression = await compressImage(fileOrBase64);
+    uploadSource = compression.file;
   }
 
   const signData = await getSignedUploadParams(folder);
-  const base64Data = fileOrBase64 instanceof File ? await fileToBase64(fileOrBase64) : fileOrBase64;
+  const base64Data = uploadSource instanceof File ? await fileToBase64(uploadSource) : uploadSource;
 
   if (!base64Data.startsWith("data:image/")) {
     throw new Error("Invalid image data.");
@@ -156,6 +171,9 @@ export async function uploadToCloudinary(
   return {
     url: data.secure_url || data.url,
     publicId: data.public_id || "",
+    originalBytes: compression?.originalBytes ?? 0,
+    uploadedBytes: compression?.compressedBytes ?? 0,
+    compression,
   };
 }
 

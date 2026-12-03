@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Pencil,
@@ -11,6 +11,9 @@ import {
   Sparkles,
   Loader2,
   Upload,
+  Check,
+  CheckSquare,
+  X,
 } from 'lucide-react';
 import type { Product } from '../../types';
 import { adminApi, type AiProductCopy, type AiStatus } from './adminApi';
@@ -187,6 +190,12 @@ export const ProductsAdmin: React.FC = () => {
   const [aiResult, setAiResult] = useState<AiProductCopy | null>(null);
   const [colorBusy, setColorBusy] = useState<number | null>(null);
 
+  // Multi-select: long-press a product (or tap "Select") to start selecting.
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const longPressTimer = useRef<number | null>(null);
+
   const load = async (options: { search?: string; lowStock?: boolean; silent?: boolean } = {}) => {
     if (!options.silent) setLoading(true);
     try {
@@ -344,6 +353,53 @@ export const ProductsAdmin: React.FC = () => {
     }
   };
 
+  const clearLongPress = () => {
+    if (longPressTimer.current !== null) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  };
+
+  useEffect(() => clearLongPress, []);
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((entry) => entry !== id) : [...prev, id]));
+  };
+
+  const startLongPress = (id: string) => {
+    clearLongPress();
+    longPressTimer.current = window.setTimeout(() => {
+      longPressTimer.current = null;
+      setSelectionMode(true);
+      setSelectedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    }, 450);
+  };
+
+  const exitSelection = () => {
+    clearLongPress();
+    setSelectionMode(false);
+    setSelectedIds([]);
+  };
+
+  const bulkDelete = async () => {
+    const ids = selectedIds.slice();
+    if (ids.length === 0) return;
+    setConfirmBulkDelete(false);
+    // Optimistic: rows disappear immediately, then the server confirms.
+    setProducts((prev) => prev.filter((product) => !ids.includes(product.id)));
+    exitSelection();
+    setBusy(true);
+    try {
+      const data = await adminApi.bulkDeleteProducts(ids);
+      notify(`${data.deleted || ids.length} products deleted.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not delete selected products.', 'error');
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const restoreCatalog = async () => {
     setBusy(true);
     try {
@@ -418,10 +474,22 @@ export const ProductsAdmin: React.FC = () => {
         >
           Low stock ({stats.low + stats.out})
         </Btn>
+        <Btn
+          variant={selectionMode ? 'dark' : 'outline'}
+          size="sm"
+          onClick={() => (selectionMode ? exitSelection() : setSelectionMode(true))}
+        >
+          <CheckSquare className="w-3.5 h-3.5" />
+          {selectionMode ? `Selecting (${selectedIds.length})` : 'Select'}
+        </Btn>
         <Btn size="sm" onClick={openCreate}>
           <Plus className="w-3.5 h-3.5" /> Add product
         </Btn>
       </div>
+
+      <p className="text-[11px] font-semibold text-slate-500">
+        Tip: product par long-press karo ya “Select” dabao — phir tap karke select karo aur ek saath delete karo.
+      </p>
 
       <div className="flex flex-wrap gap-2">
         <Btn variant="outline" size="sm" onClick={() => { setBulkOpen('price'); setBulkMode('percent'); setBulkValue('10'); }}>
@@ -455,12 +523,35 @@ export const ProductsAdmin: React.FC = () => {
             <span className="col-span-2">Flags</span>
             <span className="col-span-1 text-right">Actions</span>
           </div>
-          {products.map((product) => (
+          {products.map((product) => {
+            const selected = selectedIds.includes(product.id);
+            return (
             <div
               key={product.id}
-              className="grid grid-cols-1 items-center gap-2 border-b border-slate-100 px-4 py-3 last:border-b-0 md:grid-cols-12 md:gap-3"
+              onPointerDown={() => startLongPress(product.id)}
+              onPointerUp={clearLongPress}
+              onPointerLeave={clearLongPress}
+              onPointerCancel={clearLongPress}
+              onClick={() => {
+                if (selectionMode) toggleSelected(product.id);
+              }}
+              onContextMenu={(event) => {
+                if (selectionMode) event.preventDefault();
+              }}
+              className={`grid grid-cols-1 items-center gap-2 border-b border-slate-100 px-4 py-3 last:border-b-0 md:grid-cols-12 md:gap-3 ${
+                selectionMode ? 'cursor-pointer select-none' : ''
+              } ${selected ? 'bg-amber-50' : ''}`}
             >
               <div className="col-span-5 flex items-center gap-3">
+                {selectionMode && (
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+                      selected ? 'border-amber-500 bg-amber-500 text-slate-950' : 'border-slate-300 bg-white'
+                    }`}
+                  >
+                    {selected && <Check className="w-3 h-3" strokeWidth={3} />}
+                  </span>
+                )}
                 <img
                   src={product.image}
                   alt={product.name}
@@ -480,11 +571,14 @@ export const ProductsAdmin: React.FC = () => {
                 )}
                 <p className="text-[11px] font-bold text-emerald-600">{product.discountPercent}% OFF</p>
               </div>
-              <div className="col-span-2">
+              <div className="col-span-2" onPointerDown={(event) => event.stopPropagation()}>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => adjustStock(product, -1)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      adjustStock(product, -1);
+                    }}
                     disabled={stockBusyId === product.id || (product.stockCount ?? 0) === 0}
                     className="h-6 w-6 rounded-full border border-slate-200 bg-white text-sm font-black text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
                     aria-label="Decrease stock"
@@ -500,7 +594,10 @@ export const ProductsAdmin: React.FC = () => {
                   </span>
                   <button
                     type="button"
-                    onClick={() => adjustStock(product, 1)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      adjustStock(product, 1);
+                    }}
                     disabled={stockBusyId === product.id}
                     className="h-6 w-6 rounded-full border border-slate-200 bg-white text-sm font-black text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
                     aria-label="Increase stock"
@@ -515,16 +612,47 @@ export const ProductsAdmin: React.FC = () => {
                 {product.isTrending && <StatusPill label="Trending" tone="blue" />}
                 {product.isPlusFreeDelivery && <StatusPill label="Free" tone="green" />}
               </div>
-              <div className="col-span-1 flex justify-end gap-1">
-                <Btn variant="outline" size="sm" onClick={() => openEdit(product)} aria-label="Edit">
-                  <Pencil className="w-3.5 h-3.5" />
-                </Btn>
-                <Btn variant="danger" size="sm" onClick={() => setDeleteTarget(product)} aria-label="Delete">
-                  <Trash2 className="w-3.5 h-3.5" />
-                </Btn>
+              <div className="col-span-1 flex justify-end gap-1" onPointerDown={(event) => event.stopPropagation()}>
+                {selectionMode ? (
+                  <span className="text-[10px] font-black uppercase text-amber-700">{selected ? 'Selected' : ''}</span>
+                ) : (
+                  <>
+                    <Btn variant="outline" size="sm" onClick={() => openEdit(product)} aria-label="Edit">
+                      <Pencil className="w-3.5 h-3.5" />
+                    </Btn>
+                    <Btn variant="danger" size="sm" onClick={() => setDeleteTarget(product)} aria-label="Delete">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Btn>
+                  </>
+                )}
               </div>
             </div>
-          ))}
+            );
+          })}
+        </div>
+      )}
+
+      {selectionMode && (
+        <div className="sticky bottom-2 z-30 flex flex-wrap items-center gap-2 rounded-2xl border-2 border-amber-300 bg-amber-50/95 p-2.5 shadow-xl backdrop-blur">
+          <span className="text-xs font-black text-amber-950">{selectedIds.length} selected</span>
+          <Btn size="sm" variant="outline" onClick={() => setSelectedIds(products.map((product) => product.id))}>
+            Select all
+          </Btn>
+          <Btn size="sm" variant="outline" onClick={() => setSelectedIds([])} disabled={selectedIds.length === 0}>
+            Clear
+          </Btn>
+          <div className="flex-1" />
+          <Btn
+            size="sm"
+            variant="danger"
+            disabled={selectedIds.length === 0}
+            onClick={() => setConfirmBulkDelete(true)}
+          >
+            <Trash2 className="w-3.5 h-3.5" /> Delete selected
+          </Btn>
+          <Btn size="sm" variant="ghost" onClick={exitSelection}>
+            <X className="w-3.5 h-3.5" /> Cancel
+          </Btn>
         </div>
       )}
 
@@ -768,7 +896,7 @@ export const ProductsAdmin: React.FC = () => {
                   Upload
                   <input
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                    accept="image/*"
                     className="hidden"
                     onChange={async (event) => {
                       const file = event.target.files?.[0];
@@ -947,6 +1075,16 @@ export const ProductsAdmin: React.FC = () => {
         onCancel={() => setConfirmRestore(false)}
         onConfirm={restoreCatalog}
       />
+      <ConfirmDialog
+        open={confirmBulkDelete}
+        title={`Delete ${selectedIds.length} selected product${selectedIds.length === 1 ? '' : 's'}?`}
+        message="Selected products will be removed from the catalogue and the website immediately. This cannot be undone."
+        confirmText="Delete selected"
+        busy={busy}
+        onCancel={() => setConfirmBulkDelete(false)}
+        onConfirm={bulkDelete}
+      />
+
       <ToastView toast={toast} />
     </div>
   );

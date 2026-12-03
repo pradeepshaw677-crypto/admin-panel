@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, AlertCircle, Loader2, Upload, X } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Loader2, Upload, X, Eye } from 'lucide-react';
 import { uploadToCloudinary } from '../../utils/cloudinary';
+import { formatBytes } from '../../utils/imageCompress';
 import { subscribeAdminEvents } from './adminApi';
 
 /**
@@ -253,20 +254,24 @@ export const ImageUploader: React.FC<{
 }> = ({ value, onChange, folder = 'settings', label = 'Image', hint }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [size, setSize] = useState('');
+  const [stats, setStats] = useState('');
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
     setError('');
-    if (file.size > 5 * 1024 * 1024) {
-      setError('Image must be smaller than 5 MB.');
-      return;
-    }
+    setStats('');
     setBusy(true);
-    setSize(`${(file.size / 1024).toFixed(1)} KB`);
     try {
       const result = await uploadToCloudinary(file, folder);
       onChange(result.url);
+      if (result.originalBytes > 0) {
+        const saved = Math.max(0, Math.round((1 - result.uploadedBytes / result.originalBytes) * 100));
+        setStats(
+          `${formatBytes(result.originalBytes)} → ${formatBytes(result.uploadedBytes)} (−${saved}%)${
+            result.compression?.width ? ` · ${result.compression.width}×${result.compression.height}px` : ''
+          }`,
+        );
+      }
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : 'Upload failed.');
     } finally {
@@ -278,34 +283,55 @@ export const ImageUploader: React.FC<{
     <div className="space-y-2">
       <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">{label}</span>
       <div className="flex items-start gap-3">
-        <div className="h-20 w-20 shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
+        <button
+          type="button"
+          onClick={() => value && window.open(value, '_blank', 'noopener')}
+          className={`relative h-24 w-24 shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 ${
+            value ? 'cursor-zoom-in group' : 'cursor-default'
+          }`}
+          title={value ? 'Open full preview' : 'No image selected'}
+        >
           {value ? (
-            <img src={value} alt="Preview" className="h-full w-full object-cover" />
+            <>
+              <img src={value} alt="Preview" className="h-full w-full object-cover" />
+              <span className="absolute inset-0 hidden items-center justify-center bg-slate-950/45 text-white group-hover:flex">
+                <Eye className="h-5 w-5" />
+              </span>
+            </>
           ) : (
-            <div className="flex h-full w-full items-center justify-center text-[10px] font-bold text-slate-400">
-              No image
+            <div className="flex h-full w-full items-center justify-center px-2 text-center text-[10px] font-bold text-slate-400">
+              Preview
             </div>
           )}
-        </div>
-        <div className="flex-1 space-y-2">
+        </button>
+        <div className="min-w-0 flex-1 space-y-2">
           <input
             value={value}
             onChange={(event) => onChange(event.target.value)}
             placeholder="https://... or /assets/..."
             className={inputClass}
           />
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
-            {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-            Upload from device
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              className="hidden"
-              onChange={(event) => handleFile(event.target.files?.[0])}
-            />
-          </label>
-          {size && <span className="ml-2 text-[10px] text-slate-400">Selected size: {size}</span>}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
+              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+              {busy ? 'Compressing…' : 'Upload from gallery'}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  void handleFile(file);
+                }}
+              />
+            </label>
+            {stats && <span className="text-[10px] font-bold text-emerald-700">{stats}</span>}
+          </div>
           {error && <p className="text-[11px] font-bold text-rose-600">{error}</p>}
+          <p className="text-[10px] text-slate-400">
+            Auto-compress to ~100–200 KB · quality same rehti hai (up to 25 MB photo)
+          </p>
           {hint && <p className="text-[11px] text-slate-400">{hint}</p>}
         </div>
       </div>
@@ -321,19 +347,28 @@ export const MultiImageUploader: React.FC<{
 }> = ({ values, onChange, folder = 'products', max = 8 }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [stats, setStats] = useState('');
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setError('');
+    setStats('');
     setBusy(true);
     try {
       const uploaded: string[] = [];
+      let originalTotal = 0;
+      let uploadedTotal = 0;
       for (const file of Array.from(files).slice(0, max - values.length)) {
-        if (file.size > 5 * 1024 * 1024) throw new Error(`${file.name} is larger than 5 MB.`);
         const result = await uploadToCloudinary(file, folder);
         uploaded.push(result.url);
+        originalTotal += result.originalBytes;
+        uploadedTotal += result.uploadedBytes;
       }
       onChange([...values, ...uploaded].slice(0, max));
+      if (originalTotal > uploadedTotal && uploadedTotal > 0) {
+        const saved = Math.max(0, Math.round((1 - uploadedTotal / originalTotal) * 100));
+        setStats(`${uploaded.length} image(s): ${formatBytes(originalTotal)} → ${formatBytes(uploadedTotal)} (−${saved}%)`);
+      }
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : 'Upload failed.');
     } finally {
@@ -346,32 +381,46 @@ export const MultiImageUploader: React.FC<{
       <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">Gallery images</span>
       <div className="flex flex-wrap gap-2">
         {values.map((url, index) => (
-          <div key={`${url}-${index}`} className="relative h-16 w-16 overflow-hidden rounded-xl border border-slate-200">
+          <button
+            key={`${url}-${index}`}
+            type="button"
+            onClick={() => window.open(url, '_blank', 'noopener')}
+            className="relative h-16 w-16 cursor-zoom-in overflow-hidden rounded-xl border border-slate-200"
+            title="Open preview"
+          >
             <img src={url} alt={`Gallery ${index + 1}`} className="h-full w-full object-cover" />
-            <button
-              type="button"
-              onClick={() => onChange(values.filter((_, position) => position !== index))}
+            <span
+              onClick={(event) => {
+                event.stopPropagation();
+                onChange(values.filter((_, position) => position !== index));
+              }}
               className="absolute right-0.5 top-0.5 rounded-full bg-rose-600 p-0.5 text-white cursor-pointer"
               aria-label="Remove image"
             >
               <X className="w-2.5 h-2.5" />
-            </button>
-          </div>
+            </span>
+          </button>
         ))}
         {values.length < max && (
           <label className="flex h-16 w-16 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 text-slate-400 hover:border-amber-400 hover:text-amber-500">
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-            <span className="text-[9px] font-bold">Add</span>
+            <span className="text-[9px] font-bold">{busy ? 'Compress' : 'Gallery'}</span>
             <input
               type="file"
               multiple
-              accept="image/jpeg,image/png,image/webp"
+              accept="image/*"
               className="hidden"
-              onChange={(event) => handleFiles(event.target.files)}
+              onChange={(event) => {
+                const files = event.target.files;
+                event.target.value = '';
+                void handleFiles(files);
+              }}
             />
           </label>
         )}
       </div>
+      {stats && <p className="text-[10px] font-bold text-emerald-700">{stats}</p>}
+      <p className="text-[10px] text-slate-400">Har photo auto-compress hoti hai (~100–200 KB).</p>
       {error && <p className="text-[11px] font-bold text-rose-600">{error}</p>}
     </div>
   );
