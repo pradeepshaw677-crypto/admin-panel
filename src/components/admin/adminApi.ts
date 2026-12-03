@@ -11,15 +11,29 @@ export class AdminApiError extends Error {
 }
 
 async function adminRequest<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(url, {
-    credentials: 'include',
-    ...init,
-    headers: {
-      Accept: 'application/json',
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(init.headers || {}),
-    },
-  });
+  // Never let the UI spin forever if Render is cold-starting or the network hangs.
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 30000);
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      credentials: 'include',
+      ...init,
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init.headers || {}),
+      },
+    });
+  } catch (error: any) {
+    clearTimeout(timeoutId);
+    if (error?.name === 'AbortError') {
+      throw new AdminApiError('Server ne time liya zyada. Please retry — connection slow ho sakta hai.', 408);
+    }
+    throw error;
+  }
+  clearTimeout(timeoutId);
   const text = await response.text();
   let data: any = {};
   if (text) {
@@ -59,6 +73,7 @@ export interface SiteSettings {
   storePhone: string;
   storeEmail: string;
   storeAddress: string;
+  gstNumber: string;
   freeDeliveryThreshold: number;
   returnWindowDays: number;
   coinValueRupees: number;

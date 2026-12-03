@@ -11,6 +11,7 @@ const DEFAULT_FORM: SiteSettings = {
   storePhone: '',
   storeEmail: '',
   storeAddress: '',
+  gstNumber: '',
   freeDeliveryThreshold: 499,
   returnWindowDays: 5,
   coinValueRupees: 2,
@@ -165,6 +166,14 @@ export const SettingsAdmin: React.FC = () => {
           </Field>
           <Field label="Support email">
             <input value={form.storeEmail} onChange={(event) => set('storeEmail', event.target.value)} className={inputClass} />
+          </Field>
+          <Field label="GST number (invoice par print hoga)">
+            <input
+              value={form.gstNumber}
+              onChange={(event) => set('gstNumber', event.target.value.toUpperCase())}
+              placeholder="e.g. 20AAYFT4502E1ZC"
+              className={inputClass}
+            />
           </Field>
           <Field label="Free delivery above (₹)">
             <input

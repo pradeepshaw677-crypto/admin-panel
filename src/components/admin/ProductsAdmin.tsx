@@ -313,14 +313,18 @@ export const ProductsAdmin: React.FC = () => {
 
   const removeProduct = async () => {
     if (!deleteTarget) return;
+    const target = deleteTarget;
+    // Optimistic: remove from the table immediately so the UI never hangs,
+    // then confirm with the server. On failure we reload to restore the row.
+    setDeleteTarget(null);
+    setProducts((prev) => prev.filter((product) => product.id !== target.id));
     setBusy(true);
     try {
-      await adminApi.deleteProduct(deleteTarget.id);
-      setProducts((prev) => prev.filter((product) => product.id !== deleteTarget.id));
+      await adminApi.deleteProduct(target.id);
       notify('Product deleted.');
-      setDeleteTarget(null);
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not delete product.', 'error');
+      await load();
     } finally {
       setBusy(false);
     }

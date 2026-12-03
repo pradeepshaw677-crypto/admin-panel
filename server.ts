@@ -1096,6 +1096,10 @@ function mapOrderRow(row: Record<string, unknown>): Order {
   const discount = roundMoney(Math.max(0, itemTotal + deliveryFee - totalAmount));
   const paymentMethod = String(row.payment_method || "cod");
   const estimated = new Date(createdAt + 3 * 24 * 60 * 60 * 1000);
+  // Delivery OTP only stays valid for 5 days after the order is placed.
+  const deliveryOtpActive =
+    Date.now() - createdAt <= 5 * 24 * 60 * 60 * 1000 &&
+    !["cancelled", "returned"].includes(status);
 
   return {
     id: String(row.id),
@@ -1116,7 +1120,7 @@ function mapOrderRow(row: Record<string, unknown>): Order {
       day: "numeric",
       month: "short",
     })} by 7 PM`,
-    otp: row.delivery_otp ? String(row.delivery_otp) : undefined,
+    otp: row.delivery_otp && deliveryOtpActive ? String(row.delivery_otp) : undefined,
     cancellationAllowed: ["placed", "confirmed", "packing"].includes(status),
     trackingSteps: buildTrackingSteps(status, createdAt),
     userId: String(row.customer_id),
@@ -1171,6 +1175,7 @@ app.get(
       phone: settings.storePhone || STORE_INFO.phone,
       email: settings.storeEmail || STORE_INFO.email,
       address: settings.storeAddress || STORE_INFO.address,
+      gstNumber: settings.gstNumber || "",
       freeDeliveryThreshold: Number(settings.freeDeliveryThreshold) || STORE_INFO.freeDeliveryThreshold,
       isOrderingActive: !settings.maintenanceMode,
       maintenanceMode: Boolean(settings.maintenanceMode),

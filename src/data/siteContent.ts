@@ -482,6 +482,7 @@ export interface SiteSettings {
   storePhone: string;
   storeEmail: string;
   storeAddress: string;
+  gstNumber: string;
   freeDeliveryThreshold: number;
   returnWindowDays: number;
   coinValueRupees: number;
@@ -501,6 +502,7 @@ export const DEFAULT_SETTINGS: SiteSettings = {
   storePhone: '+91 9999999999',
   storeEmail: 'support@apnabazar.in',
   storeAddress: 'Apna Bazar Express Hub, Dadu Complex, Near Shitla Mandir, Baharagora, Jharkhand - 832101',
+  gstNumber: '',
   freeDeliveryThreshold: 499,
   returnWindowDays: 5,
   coinValueRupees: 2,
