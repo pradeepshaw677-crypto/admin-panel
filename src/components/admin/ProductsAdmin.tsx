@@ -757,7 +757,7 @@ export const ProductsAdmin: React.FC = () => {
                   <Sparkles className="h-3.5 w-3.5" /> AI product assistant
                 </p>
                 <p className="text-[11px] text-indigo-800/80">
-                  {aiStatus?.provider || 'built-in'} · {aiStatus?.model || 'apna-bazar-copy-v1'} — description,
+                  {aiStatus?.provider || 'built-in'} · {aiStatus?.model || 'apna-bazar-copy-v2'} — description,
                   highlights, Hindi name aur SEO bhar dega. Koi key nahi chahiye.
                 </p>
               </div>

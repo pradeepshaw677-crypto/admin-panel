@@ -308,16 +308,12 @@ export const AdminPanel: React.FC = () => {
   useLiveRefresh(loadMetrics, Boolean(isAdmin));
   useLiveRefresh(loadSettings, Boolean(isAdmin));
 
-  const logout = async () => {
-    try {
-      await adminApi.logout();
-    } catch {
-      /* ignore */
-    }
+  const logout = () => {
     closeAdminEvents();
     setLive(false);
     setUser(null);
     setTab('overview');
+    void adminApi.logout().catch(() => undefined);
   };
 
   if (checking) {

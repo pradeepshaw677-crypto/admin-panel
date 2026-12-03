@@ -152,8 +152,9 @@ export interface AuditEntry {
 
 export interface AiStatus {
   configured: boolean;
-  provider: 'gemini' | 'openai' | null;
+  provider: 'gemini' | 'openai' | 'built-in' | null;
   model: string | null;
+  features?: string[];
 }
 
 export interface AiProductCopy {

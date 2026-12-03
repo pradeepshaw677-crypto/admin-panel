@@ -16,7 +16,7 @@ import {
 } from "./src/data/siteContent";
 import { Order, CartItem, DeliveryAddress, UserProfile, Product, ProductReview, Coupon } from "./src/types";
 import { getSizePriceDelta } from "./src/utils/pricing";
-import { client, initDatabase } from "./src/db";
+import { client, databaseInfo, initDatabase } from "./src/db";
 import { attachLiveClient, publishLiveEvent, startLiveEvents } from "./server/liveEvents";
 import { initWhatsApp, sendWhatsAppMessage } from "./whatsapp";
 import {
@@ -302,6 +302,23 @@ export function invalidateSessionCache(userId?: string): void {
   }
   for (const [key, entry] of sessionCache) {
     if (entry.user.id === userId) sessionCache.delete(key);
+  }
+}
+
+/** Decodes the signed session JWT without a DB round trip (used by logout). */
+function readSessionToken(req: Request): { id: string } | null {
+  const token = req.cookies?.[SESSION_COOKIE];
+  if (!token || typeof token !== "string") return null;
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET, {
+      algorithms: ["HS256"],
+      issuer: SESSION_ISSUER,
+      audience: SESSION_AUDIENCE,
+    }) as jwt.JwtPayload;
+    if (!decoded || decoded.typ !== "session" || typeof decoded.id !== "string") return null;
+    return { id: decoded.id };
+  } catch {
+    return null;
   }
 }
 
@@ -1158,7 +1175,9 @@ app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
     uptimeSeconds: Math.round(process.uptime()),
-    database: process.env.TURSO_DATABASE_URL || process.env.DATABASE_URL ? "turso" : "local",
+    database: databaseInfo.label,
+    databaseHost: databaseInfo.host,
+    databaseToken: databaseInfo.tokenResolved,
     cloudinaryMedia: CLOUDINARY_MEDIA_READY,
     cloudinaryUploads: CLOUDINARY_READY,
   });
@@ -1616,18 +1635,20 @@ app.get(
 app.post(
   ["/api/v1/customer/auth/logout", "/api/auth/logout"],
   asyncHandler(async (req, res) => {
-    const user = await getSessionUser(req);
-    if (user) {
-      invalidateSessionCache(user.id);
-      await client.execute({
-        sql: "UPDATE users SET token_version = token_version + 1 WHERE id = ?",
-        args: [user.id],
-      });
-      await logAuthEvent("logout", req, user.id);
-    }
+    const session = readSessionToken(req);
     clearSessionCookies(res);
     res.setHeader("Cache-Control", "no-store");
     res.json({ success: true, message: "Logged out successfully" });
+    if (session) {
+      invalidateSessionCache(session.id);
+      void client
+        .execute({
+          sql: "UPDATE users SET token_version = token_version + 1 WHERE id = ?",
+          args: [session.id],
+        })
+        .catch(() => undefined);
+      void logAuthEvent("logout", req, session.id);
+    }
   }),
 );
 
@@ -3152,9 +3173,9 @@ app.post(
   requireAdmin,
   noStore,
   asyncHandler(async (req, res) => {
-    await auditAdmin(req, "admin.logout");
     clearSessionCookies(res);
     res.json({ success: true });
+    void auditAdmin(req, "admin.logout");
   }),
 );
 
@@ -4139,7 +4160,7 @@ app.patch(
 
 // Built-in copy engine: no API key, no external calls, works on every deploy.
 const AI_PROVIDER = "built-in";
-const AI_MODEL = "apna-bazar-copy-v1";
+const AI_MODEL = "apna-bazar-copy-v2";
 
 function truncateCopy(text: string, max: number): string {
   const value = text.replace(/\s+/g, " ").trim();
@@ -4147,6 +4168,80 @@ function truncateCopy(text: string, max: number): string {
   const cut = value.slice(0, max - 1);
   const space = cut.lastIndexOf(" ");
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trim()}…`;
+}
+
+interface CopyProfile {
+  title: string;
+  fabricLine: string;
+  stylingLine: string;
+  careLine: string;
+  keywords: string[];
+}
+
+const COPY_PROFILES: Array<{ match: RegExp; profile: CopyProfile }> = [
+  {
+    match: /(saree|sari|kurta|kurti|lehenga|dupatta|ethnic|salwar|suit)/i,
+    profile: {
+      title: "ethnic wear",
+      fabricLine: "Soft, breathable fabric jo poore din comfortable rehta hai",
+      stylingLine: "Festive occasions, family functions aur puja ke liye perfect",
+      careLine: "Gentle hand wash ya dry clean recommended",
+      keywords: ["ethnic wear", "festive", "traditional", "comfortable fabric"],
+    },
+  },
+  {
+    match: /(shirt|tshirt|t-shirt|jeans|denim|dress|top|trouser|pant|hoodie|jacket|clothing)/i,
+    profile: {
+      title: "everyday fashion",
+      fabricLine: "Skin-friendly, durable fabric with a neat finish",
+      stylingLine: "Daily wear se weekend outings tak har look ke saath easy to match",
+      careLine: "Regular machine wash, colours long-lasting",
+      keywords: ["daily wear", "casual", "trendy", "comfort fit"],
+    },
+  },
+  {
+    match: /(shoe|sneaker|sandal|slipper|footwear|boot|heel|loafer|chappal)/i,
+    profile: {
+      title: "footwear",
+      fabricLine: "Cushioned insole aur grippy sole ke saath all-day comfort",
+      stylingLine: "Office, college aur casual outings ke liye versatile design",
+      careLine: "Dry cloth se saaf karein, direct paani se bachayein",
+      keywords: ["comfortable footwear", "cushioned sole", "daily use", "stylish"],
+    },
+  },
+  {
+    match: /(watch|bag|wallet|belt|sunglass|backpack|accessor)/i,
+    profile: {
+      title: "accessories",
+      fabricLine: "Premium build quality aur refined finish",
+      stylingLine: "Har outfit ke saath easy match karne wala statement piece",
+      careLine: "Dust-free pouch me store karein",
+      keywords: ["premium accessory", "gifting", "everyday style", "durable"],
+    },
+  },
+  {
+    match: /(toy|game|puzzle|drone|khilona|blocks)/i,
+    profile: {
+      title: "toys & games",
+      fabricLine: "Safe, child-friendly build with smooth edges",
+      stylingLine: "Gifting aur creative play time ke liye best choice",
+      careLine: "Dry place me store karein, occasionally wipe karein",
+      keywords: ["kids gift", "fun learning", "safe play", "creative"],
+    },
+  },
+];
+
+function resolveCopyProfile(label: string): CopyProfile {
+  const found = COPY_PROFILES.find((entry) => entry.match.test(label));
+  return (
+    found?.profile || {
+      title: "lifestyle pick",
+      fabricLine: "Quality-checked material jo roz use karne par bhi tikta hai",
+      stylingLine: "Ghar, office aur travel — har jagah kaam aata hai",
+      careLine: "Manufacturer ke care label ke hisaab se maintain karein",
+      keywords: ["quality checked", "everyday use", "value for money"],
+    }
+  );
 }
 
 function buildBuiltInProductCopy(input: {
@@ -4164,28 +4259,35 @@ function buildBuiltInProductCopy(input: {
   const sizeLine = input.sizes.length ? `Sizes: ${input.sizes.join(", ")}` : "Size options product page par";
   const colorLine = input.colors.length ? `Colours: ${input.colors.join(", ")}` : "";
   const firstNote = (input.notes.split(/[.\n]/)[0] || "").trim();
+  const profile = resolveCopyProfile(`${input.name} ${input.category}`);
 
-  const intro = `${input.name} — ${brandLabel ? `${brandLabel} ki ` : ""}${categoryLabel} range se, Apna Bazar par${
+  const intro = `${input.name} — ${brandLabel ? `${brandLabel} ka ` : ""}${profile.title} pick, Apna Bazar par${
     priceLine ? ` ${priceLine} me` : ""
   } available.`;
-  const detail = [input.notes.trim(), sizeLine, colorLine].filter(Boolean).join(" · ");
+  const detail = [
+    input.notes.trim(),
+    profile.fabricLine + ".",
+  ].filter(Boolean).join(" ");
   const description = [
     [intro, detail].filter(Boolean).join(" "),
-    "Roz ke looks se festive occasions tak easy styling. Order dispatch se pehle quality check hota hai — size confuse ho to size chart dekh lo.",
+    `${profile.stylingLine}. ${sizeLine}${colorLine ? ` · ${colorLine}` : ""}.`,
+    `Order dispatch se pehle quality check hota hai. ${profile.careLine}. COD, UPI aur card — sab payment options available hain, aur ₹499 se upar free delivery.`,
   ].join("\n\n");
 
   const highlights = [
     firstNote ? truncateCopy(firstNote, 90) : "",
     truncateCopy(sizeLine, 90),
     colorLine ? truncateCopy(colorLine, 90) : "",
-    "Easy styling — daily aur festive dono ke liye",
+    truncateCopy(profile.fabricLine, 90),
+    truncateCopy(profile.stylingLine, 90),
     "Apna Bazar checked quality aur secure packaging",
   ]
     .filter(Boolean)
-    .slice(0, 5);
+    .slice(0, 6);
 
   const tagPool = [
     input.category !== "general" ? input.category : "",
+    ...profile.keywords,
     ...input.brand.split(/\s+/),
     ...input.name.split(/\s+/),
     ...input.colors,
@@ -4215,10 +4317,10 @@ function buildBuiltInProductCopy(input: {
     description,
     highlights,
     specifications,
-    seoTitle: truncateCopy(`${input.name}${brandLabel ? ` – ${brandLabel}` : ""} | Apna Bazar`, 65),
+    seoTitle: truncateCopy(`${input.name}${brandLabel ? ` – ${brandLabel}` : ""} | Buy Online | Apna Bazar`, 65),
     metaDescription: truncateCopy(
-      `${input.name}${brandLabel ? ` by ${brandLabel}` : ""}.${priceSuffix} ${sizeLine}. Shop online at Apna Bazar.`,
-      150,
+      `${input.name}${brandLabel ? ` by ${brandLabel}` : ""} — ${profile.title}.${priceSuffix} ${sizeLine}. ${profile.stylingLine}. Shop online at Apna Bazar with COD and easy 5-day returns.`,
+      160,
     ),
     tags,
     suggestedDiscountPercent: 0,
@@ -4254,7 +4356,19 @@ const aiLimiter = rateLimit({
 });
 
 app.get("/api/admin/ai/status", requireAdmin, noStore, (_req, res) => {
-  res.json({ configured: true, provider: AI_PROVIDER, model: AI_MODEL });
+  res.json({
+    configured: true,
+    provider: AI_PROVIDER,
+    model: AI_MODEL,
+    features: [
+      "product-copy",
+      "seo-title-meta",
+      "highlights",
+      "specifications",
+      "tag-suggestions",
+      "category-aware-tone",
+    ],
+  });
 });
 
 app.post(
