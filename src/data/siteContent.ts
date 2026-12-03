@@ -461,7 +461,7 @@ export const DEFAULT_LOOKS: SiteLook[] = [
   },
 ];
 
-export const CONTENT_KINDS = ['banners', 'deals', 'coupons', 'brands', 'categories', 'fabrics', 'looks'] as const;
+export const CONTENT_KINDS = ['banners', 'deals', 'coupons', 'brands', 'categories', 'fabrics', 'looks', 'sections'] as const;
 export type ContentKind = (typeof CONTENT_KINDS)[number];
 
 export const DEFAULT_CONTENT: Record<ContentKind, unknown[]> = {
@@ -472,6 +472,7 @@ export const DEFAULT_CONTENT: Record<ContentKind, unknown[]> = {
   categories: DEFAULT_CATEGORIES,
   fabrics: DEFAULT_FABRICS,
   looks: DEFAULT_LOOKS,
+  sections: [],
 };
 
 export interface SiteSettings {
@@ -488,6 +489,9 @@ export interface SiteSettings {
   featuredProductIds: string[];
   announcement: string;
   maintenanceMode: boolean;
+  themePrimaryColor: string;
+  themeAccentColor: string;
+  themeSurfaceColor: string;
 }
 
 export const DEFAULT_SETTINGS: SiteSettings = {
@@ -504,4 +508,7 @@ export const DEFAULT_SETTINGS: SiteSettings = {
   featuredProductIds: [],
   announcement: '',
   maintenanceMode: false,
+  themePrimaryColor: '#0f172a',
+  themeAccentColor: '#f59e0b',
+  themeSurfaceColor: '#ffffff',
 };

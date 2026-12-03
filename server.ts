@@ -59,6 +59,50 @@ dotenv.config();
 /* Configuration                                                       */
 /* ------------------------------------------------------------------ */
 
+// Render / GitHub secrets are often pasted with surrounding quotes, a BOM,
+// Windows line endings or the "NAME=" prefix still attached. Strip all of
+// that so the real value compares correctly.
+function cleanEnvValue(raw: string | undefined): string {
+  if (!raw) return "";
+  let value = raw.replace(/^\uFEFF/, "").trim();
+  const pairs: Array<[string, string]> = [
+    ['"', '"'],
+    ["'", "'"],
+    ["`", "`"],
+  ];
+  for (const [open, close] of pairs) {
+    if (value.length >= 2 && value.startsWith(open) && value.endsWith(close)) {
+      value = value.slice(1, -1).trim();
+    }
+  }
+  return value;
+}
+
+function splitEnvEmails(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const cleaned = cleanEnvValue(raw)
+    .replace(/^\s*ADMIN_EMAILS?\s*=\s*/i, "")
+    .replace(/[[\]{}"<>]/g, " ");
+  const emails: string[] = [];
+  for (const piece of cleaned.split(/[,;\s]+/)) {
+    const email = piece.trim().replace(/^['"]+|['"]+$/g, "").toLowerCase();
+    if (/^[a-z0-9._%+-]+@[a-z0-9.-]+$/.test(email) && !emails.includes(email)) emails.push(email);
+  }
+  return emails;
+}
+
+// Demo/placeholder addresses must never open the admin panel, even if an old
+// value is still sitting in the hosting dashboard.
+function isPlaceholderAdminEmail(email: string): boolean {
+  const [local, domain] = email.split("@");
+  if (!local || !domain) return true;
+  if (["example.com", "example.org", "example.net", "test", "invalid", "localhost", "local"].includes(domain)) {
+    return true;
+  }
+  if (/\.(example|test|invalid|localhost)$/.test(domain)) return true;
+  return /^(test|testing|tester|testadmin|demo|dummy|fake|sample)([._+-]|$)/.test(local);
+}
+
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -83,18 +127,26 @@ const CLOUDINARY_API_SECRET = (process.env.CLOUDINARY_API_SECRET || CLOUDINARY_F
 const CLOUDINARY_CLOUD_NAME = (process.env.CLOUDINARY_CLOUD_NAME || CLOUDINARY_FROM_URL?.cloudName || "").trim();
 const CLOUDINARY_READY = Boolean(CLOUDINARY_API_KEY && CLOUDINARY_API_SECRET && CLOUDINARY_CLOUD_NAME);
 
-const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
-const ADMIN_PHONE = normalizePhone(process.env.ADMIN_PHONE || "");
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
-const ADMIN_PASSWORD_HASH = process.env.ADMIN_PASSWORD_HASH || "";
-const ADMIN_EMAILS = new Set(
-  (process.env.ADMIN_EMAILS || ADMIN_EMAIL)
-    .split(",")
-    .map((email) => email.trim().toLowerCase())
-    .filter(Boolean),
+const ADMIN_EMAIL_SOURCES = [
+  ...splitEnvEmails(process.env.ADMIN_EMAIL),
+  ...splitEnvEmails(process.env.ADMIN_EMAILS),
+];
+const ADMIN_IGNORED_EMAILS = ADMIN_EMAIL_SOURCES.filter(isPlaceholderAdminEmail);
+const ADMIN_EMAIL =
+  splitEnvEmails(process.env.ADMIN_EMAIL).find((email) => !isPlaceholderAdminEmail(email)) || "";
+const ADMIN_PHONE = normalizePhone(
+  cleanEnvValue(process.env.ADMIN_PHONE).replace(/^ADMIN_PHONE\s*=\s*/i, ""),
 );
-const DEV_ADMIN_EMAIL = "admin@apnabazar.in";
-const DEV_ADMIN_PASSWORD = "ApnaBazar@2026";
+const ADMIN_PASSWORD = cleanEnvValue(process.env.ADMIN_PASSWORD);
+const ADMIN_PASSWORD_HASH = cleanEnvValue(process.env.ADMIN_PASSWORD_HASH)
+  .replace(/^ADMIN_PASSWORD_HASH\s*=\s*/i, "")
+  .replace(/\s+/g, "");
+const ADMIN_EMAILS = new Set<string>(
+  ADMIN_EMAIL_SOURCES.filter((email) => !isPlaceholderAdminEmail(email)),
+);
+// The primary admin email is always allowed, even if ADMIN_EMAILS is set
+// to a different list.
+if (ADMIN_EMAIL) ADMIN_EMAILS.add(ADMIN_EMAIL);
 
 const DEFAULT_AVATAR =
   "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&auto=format&fit=crop&q=80";
@@ -135,7 +187,8 @@ app.use(
     level: 6,
     // The admin event stream must reach the browser immediately; compressing it
     // makes the proxy buffer events until the buffer fills.
-    filter: (req, res) => req.path !== "/api/admin/events" && compression.filter(req, res),
+    filter: (req, res) =>
+      req.path !== "/api/admin/events" && req.path !== "/api/public/events" && compression.filter(req, res),
   }),
 );
 app.use(originGuard);
@@ -203,14 +256,16 @@ function sessionPayload(user: SessionUser) {
   };
 }
 
-const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+// Admin stays signed in for 90 days; an active session renews itself weekly,
+// so the owner does not have to type email/password again and again.
+const ADMIN_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const ADMIN_SESSION_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
 
 function setSessionCookie(res: Response, user: SessionUser): void {
-  // Admin sessions expire quickly so a stolen cookie has a small window.
   const isAdmin = String(user.role).toLowerCase() === "admin";
   const token = jwt.sign(sessionPayload(user), JWT_SECRET, {
     algorithm: "HS256",
-    expiresIn: isAdmin ? "12h" : "7d",
+    expiresIn: isAdmin ? "90d" : "7d",
     issuer: SESSION_ISSUER,
     audience: SESSION_AUDIENCE,
     jwtid: crypto.randomUUID(),
@@ -285,12 +340,24 @@ async function getSessionUser(req: Request): Promise<SessionUser | null> {
   }
 }
 
+function renewSessionIfStale(req: Request, res: Response, user: SessionUser): void {
+  if (String(user.role).toLowerCase() !== "admin") return;
+  const token = req.cookies?.[SESSION_COOKIE];
+  if (!token || typeof token !== "string") return;
+  const decoded = jwt.decode(token) as jwt.JwtPayload | null;
+  const issuedAt = Number(decoded?.iat || 0) * 1000;
+  if (!issuedAt || Date.now() - issuedAt > ADMIN_SESSION_REFRESH_MS) {
+    setSessionCookie(res, user);
+  }
+}
+
 const requireAuth = asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
   const user = await getSessionUser(req);
   if (!user) {
     res.status(401).json({ error: "Please sign in to continue." });
     return;
   }
+  renewSessionIfStale(req, res, user);
   (req as AuthedRequest).user = user;
   next();
 });
@@ -305,6 +372,7 @@ const requireAdmin = asyncHandler(async (req: Request, res: Response, next: Next
     res.status(403).json({ error: "Administrator access required." });
     return;
   }
+  renewSessionIfStale(req, res, user);
   (req as AuthedRequest).user = user;
   next();
 });
@@ -326,28 +394,63 @@ function safeEqualText(left: string, right: string): boolean {
 }
 
 function configuredAdminEmail(): string {
-  return ADMIN_EMAIL || (!isProduction ? DEV_ADMIN_EMAIL : "");
+  return ADMIN_EMAIL;
 }
 
 function adminLoginConfigured(): boolean {
-  return Boolean(ADMIN_PASSWORD || ADMIN_PASSWORD_HASH || (!isProduction && configuredAdminEmail()));
+  return adminPasswordCanWork();
+}
+
+function adminPasswordHashFormat(): "none" | "valid" | "invalid" {
+  if (!ADMIN_PASSWORD_HASH) return "none";
+  const parts = ADMIN_PASSWORD_HASH.split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return "invalid";
+  const salt = parts[1];
+  const hex = parts[2];
+  if (!salt || !hex || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return "invalid";
+  try {
+    if (Buffer.from(salt, "base64").length < 8) return "invalid";
+  } catch {
+    return "invalid";
+  }
+  return "valid";
 }
 
 function verifyAdminPassword(input: string): boolean {
-  if (ADMIN_PASSWORD_HASH) {
+  // A plain password that is set explicitly always works, even if an old
+  // password hash is still present in the hosting dashboard.
+  if (ADMIN_PASSWORD) return safeEqualText(input, ADMIN_PASSWORD);
+  if (ADMIN_PASSWORD_HASH && adminPasswordHashFormat() === "valid") {
     const parts = ADMIN_PASSWORD_HASH.split("$");
-    if (parts.length !== 3 || parts[0] !== "scrypt") return false;
     try {
       const salt = Buffer.from(parts[1], "base64");
       const expected = Buffer.from(parts[2], "hex");
+      if (!salt.length || !expected.length) return false;
       const actual = crypto.scryptSync(input, salt, expected.length);
       return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
     } catch {
       return false;
     }
   }
-  const expected = ADMIN_PASSWORD || (!isProduction ? DEV_ADMIN_PASSWORD : "");
-  return Boolean(expected) && safeEqualText(input, expected);
+  return false;
+}
+
+function adminPasswordCanWork(): boolean {
+  if (ADMIN_PASSWORD) return true;
+  return Boolean(ADMIN_PASSWORD_HASH) && adminPasswordHashFormat() === "valid";
+}
+
+function normalizeAdminEmail(input: unknown): string {
+  if (typeof input !== "string") return "";
+  return cleanEnvValue(input.slice(0, 200)).replace(/^\s*email\s*[:=]\s*/i, "").toLowerCase();
+}
+
+function maskAdminEmail(email: string): string {
+  const [local, domain] = email.split("@");
+  if (!local || !domain) return "";
+  const parts = domain.split(".");
+  const head = (text: string) => text.slice(0, Math.min(2, text.length)) + "***";
+  return `${head(local)}@${head(parts[0])}${parts.length > 1 ? "." + parts.slice(1).join(".") : ""}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -355,15 +458,19 @@ function verifyAdminPassword(input: string): boolean {
 /* ------------------------------------------------------------------ */
 
 const adminEventClients = new Set<Response>();
+const publicEventClients = new Set<Response>();
+const PUBLIC_EVENT_MAX_CLIENTS = 250;
 
 function broadcastAdminEvent(action: string): void {
-  if (adminEventClients.size === 0) return;
+  if (adminEventClients.size === 0 && publicEventClients.size === 0) return;
   const frame = `data: ${JSON.stringify({ type: "change", action, at: Date.now() })}\n\n`;
-  for (const client of adminEventClients) {
-    try {
-      client.write(frame);
-    } catch {
-      adminEventClients.delete(client);
+  for (const target of [adminEventClients, publicEventClients]) {
+    for (const client of target) {
+      try {
+        client.write(frame);
+      } catch {
+        target.delete(client);
+      }
     }
   }
 }
@@ -1080,6 +1187,9 @@ app.get(
       adminLogoUrl: settings.adminLogoUrl || "",
       returnWindowDays: Number(settings.returnWindowDays) || 5,
       coinValueRupees: Number(settings.coinValueRupees) || 2,
+      themePrimaryColor: settings.themePrimaryColor || "#0f172a",
+      themeAccentColor: settings.themeAccentColor || "#f59e0b",
+      themeSurfaceColor: settings.themeSurfaceColor || "#ffffff",
     });
   }),
 );
@@ -1828,6 +1938,10 @@ app.post(
   orderCreateLimiter,
   asyncHandler(async (req, res) => {
     const user = authed(req);
+    const storeSettings = await loadSiteSettings();
+    if (storeSettings.maintenanceMode) {
+      throw new HttpError(503, "Checkout is closed right now. Please try again later.");
+    }
     const body = (req.body || {}) as Record<string, unknown>;
     const rawItems = body.items;
 
@@ -2951,13 +3065,32 @@ app.post(
   adminLoginLimiter,
   noStore,
   asyncHandler(async (req, res) => {
-    if (!adminLoginConfigured()) {
-      throw new HttpError(503, "Administrator login is not configured on this server.");
+    if (!adminPasswordCanWork()) {
+      const hashInvalid = Boolean(ADMIN_PASSWORD_HASH) && adminPasswordHashFormat() === "invalid";
+      throw new HttpError(
+        503,
+        hashInvalid
+          ? "ADMIN_PASSWORD_HASH in Render is not a valid scrypt value. Set ADMIN_PASSWORD with your plain password."
+          : "Administrator login is not configured. Set ADMIN_PASSWORD in Render.",
+      );
+    }
+    if (isProduction && configuredAdminEmail() === "" && ADMIN_EMAILS.size === 0) {
+      throw new HttpError(
+        503,
+        ADMIN_IGNORED_EMAILS.length > 0
+          ? "The email in Render looks like a test/placeholder address. Set your real ADMIN_EMAIL."
+          : "ADMIN_EMAIL is not configured in Render. Set your real admin email.",
+      );
     }
     const body = (req.body || {}) as Record<string, unknown>;
-    const email = (cleanText(body.email, { max: 160, allowEmpty: true }) || "").toLowerCase();
+    const email = normalizeAdminEmail(body.email);
     const password = typeof body.password === "string" ? body.password.slice(0, 200) : "";
     if (!email || !password) throw new HttpError(400, "Administrator email and password are required.");
+    if (isPlaceholderAdminEmail(email)) {
+      recordAdminLoginFailure(email);
+      await logAuthEvent("admin_login_blocked_email", req, null, hashForLog(email));
+      throw new HttpError(401, "Test or placeholder emails cannot open the admin panel. Use your real admin email.");
+    }
     if (adminAccountLocked(email)) {
       throw new HttpError(429, "This administrator account is temporarily locked. Try again after 15 minutes.");
     }
@@ -2967,10 +3100,15 @@ app.post(
     for (const candidate of ADMIN_EMAILS) allowed.add(candidate);
     const emailAllowed = allowed.size === 0 || allowed.has(email);
 
-    if (!emailAllowed || !verifyAdminPassword(password)) {
+    if (!emailAllowed) {
+      recordAdminLoginFailure(email);
+      await logAuthEvent("admin_login_blocked_email", req, null, hashForLog(email));
+      throw new HttpError(401, "This email is not an allowed administrator. Use the exact email set in Render ADMIN_EMAIL.");
+    }
+    if (!verifyAdminPassword(password)) {
       recordAdminLoginFailure(email);
       await logAuthEvent("admin_login_failed", req, null, hashForLog(email));
-      throw new HttpError(401, "Invalid administrator credentials.");
+      throw new HttpError(401, "Wrong administrator password. Check ADMIN_PASSWORD in Render.");
     }
     adminLoginFailures.delete(email);
 
@@ -2980,6 +3118,26 @@ app.post(
     setSessionCookie(res, user);
     await auditAdmin(req, "admin.login", { email });
     res.json({ success: true, user });
+  }),
+);
+
+app.get(
+  "/api/admin/auth/status",
+  noStore,
+  asyncHandler(async (_req, res) => {
+    const primary = configuredAdminEmail();
+    res.json({
+      environment: isProduction ? "production" : "development",
+      configured: adminLoginConfigured(),
+      emailConfigured: Boolean(primary),
+      primaryEmailHint: primary ? maskAdminEmail(primary) : "",
+      allowlistSize: ADMIN_EMAILS.size,
+      ignoredEmailCount: ADMIN_IGNORED_EMAILS.length,
+      passwordConfigured: Boolean(ADMIN_PASSWORD),
+      passwordHashConfigured: Boolean(ADMIN_PASSWORD_HASH),
+      passwordHashFormat: adminPasswordHashFormat(),
+      sessionDays: 90,
+    });
   }),
 );
 
@@ -3023,6 +3181,47 @@ app.get("/api/admin/events", requireAdmin, (req, res) => {
     if (heartbeat) clearInterval(heartbeat);
     heartbeat = null;
     adminEventClients.delete(res);
+    try {
+      res.end();
+    } catch {
+      /* socket already closed */
+    }
+  };
+
+  heartbeat = setInterval(() => {
+    try {
+      res.write(": keep-alive\n\n");
+    } catch {
+      cleanup();
+    }
+  }, 25_000);
+
+  req.on("close", cleanup);
+  req.on("error", cleanup);
+});
+
+const publicEventLimiter = rateLimit({ windowMs: 60_000, max: 30, prefix: "public-events" });
+
+app.get("/api/public/events", publicEventLimiter, (req, res) => {
+  if (publicEventClients.size >= PUBLIC_EVENT_MAX_CLIENTS) {
+    res.status(503).json({ error: "Live updates are busy right now." });
+    return;
+  }
+  res.status(200);
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store, no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders();
+  res.write("retry: 5000\n\n");
+  res.write(`event: ready\ndata: ${JSON.stringify({ at: Date.now() })}\n\n`);
+  publicEventClients.add(res);
+
+  let heartbeat: NodeJS.Timeout | null = null;
+  const cleanup = () => {
+    if (heartbeat) clearInterval(heartbeat);
+    heartbeat = null;
+    publicEventClients.delete(res);
     try {
       res.end();
     } catch {
@@ -4048,10 +4247,20 @@ function buildBuiltInProductCopy(input: {
   ).slice(0, 8);
 
   const priceSuffix = priceLine ? ` Price ${priceLine}.` : "";
+  const specifications = [
+    { label: "Brand", value: brandLabel || "Apna Bazar" },
+    { label: "Category", value: categoryLabel },
+    { label: "Sizes", value: input.sizes.length ? input.sizes.join(", ") : "Free size" },
+    input.colors.length ? { label: "Colours", value: input.colors.join(", ") } : null,
+    priceLine ? { label: "Selling price", value: priceLine } : null,
+    firstNote ? { label: "Details", value: firstNote } : null,
+  ].filter(Boolean) as Array<{ label: string; value: string }>;
+
   return {
     hindiName: input.name,
     description,
     highlights,
+    specifications,
     seoTitle: truncateCopy(`${input.name}${brandLabel ? ` – ${brandLabel}` : ""} | Apna Bazar`, 65),
     metaDescription: truncateCopy(
       `${input.name}${brandLabel ? ` by ${brandLabel}` : ""}.${priceSuffix} ${sizeLine}. Shop online at Apna Bazar.`,
@@ -4070,6 +4279,15 @@ function sanitizeAiCopy(value: Record<string, unknown>) {
     seoTitle: cleanText(value.seoTitle, { max: 70, allowEmpty: true }) || "",
     metaDescription: cleanText(value.metaDescription, { max: 160, allowEmpty: true }) || "",
     tags: parseStringArray(value.tags, 8, 30).map((tag) => tag.toLowerCase()),
+    specifications: (Array.isArray(value.specifications) ? value.specifications : [])
+      .slice(0, 10)
+      .map((entry) => {
+        const record = isPlainObject(entry) ? entry : {};
+        const label = cleanText(record.label, { max: 40, allowEmpty: true }) || "";
+        const detail = cleanText(record.value, { max: 120, allowEmpty: true }) || "";
+        return label && detail ? { label, value: detail } : null;
+      })
+      .filter(Boolean) as Array<{ label: string; value: string }>,
     suggestedDiscountPercent: clampInt(value.suggestedDiscountPercent, 0, 30, 0),
   };
 }
@@ -4531,10 +4749,43 @@ app.use("/api", (_req, res) => {
 /* Static app + error handling                                         */
 /* ------------------------------------------------------------------ */
 
+async function removeTestAdminAccounts(): Promise<void> {
+  try {
+    const result = await client.execute("SELECT id, email FROM users WHERE lower(role) = 'admin'");
+    let removed = 0;
+    for (const row of result.rows) {
+      const id = String(row.id || "");
+      const email = String(row.email || "").toLowerCase();
+      if (!id || !isPlaceholderAdminEmail(email)) continue;
+      const orders = await client.execute({
+        sql: "SELECT 1 AS found FROM orders WHERE customer_id = ? LIMIT 1",
+        args: [id],
+      });
+      try {
+        if (orders.rows.length > 0) {
+          await client.execute({ sql: "UPDATE users SET role = 'CUSTOMER', is_blocked = 1 WHERE id = ?", args: [id] });
+        } else {
+          await client.execute({ sql: "DELETE FROM users WHERE id = ?", args: [id] });
+        }
+        invalidateSessionCache(id);
+        removed += 1;
+      } catch {
+        await client.execute({ sql: "UPDATE users SET role = 'CUSTOMER', is_blocked = 1 WHERE id = ?", args: [id] });
+        invalidateSessionCache(id);
+        removed += 1;
+      }
+    }
+    if (removed > 0) console.log(`[security] Removed ${removed} test/placeholder admin account(s).`);
+  } catch (error) {
+    console.error("[security] Test admin cleanup skipped:", (error as Error)?.message || error);
+  }
+}
+
 async function startServer() {
   try {
     await initDatabase();
     await client.execute("UPDATE users SET wallet_balance = 0 WHERE wallet_balance = 200;");
+    await removeTestAdminAccounts();
     console.log("Database initialised.");
   } catch (error) {
     console.error("[db] Initialisation failed:", (error as Error)?.message || error);

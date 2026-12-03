@@ -24,6 +24,7 @@ import {
   closeAdminEvents,
   subscribeLiveStatus,
   type AdminMetrics,
+  type AuthStatus,
   type SiteSettings,
 } from './adminApi';
 import { Btn, ToastView, inputClass, useLiveRefresh, useToast } from './AdminUI';
@@ -66,20 +67,39 @@ const LoginGate: React.FC<{ onSuccess: (user: UserProfile) => void }> = ({ onSuc
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [serverCheck, setServerCheck] = useState<AuthStatus | null>(null);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError('');
+    setServerCheck(null);
     try {
       const data = await adminApi.login(email.trim(), password);
       onSuccess(data.user);
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : 'Login failed.');
+      adminApi.authStatus().then(setServerCheck).catch(() => setServerCheck(null));
     } finally {
       setBusy(false);
     }
   };
+
+  const serverHint = (() => {
+    if (!serverCheck) return '';
+    if (!serverCheck.configured) {
+      return 'Server me ADMIN_PASSWORD set nahi hai. Render → Environment me plain password daalo aur redeploy karo.';
+    }
+    if (!serverCheck.emailConfigured) {
+      return serverCheck.ignoredEmailCount > 0
+        ? 'Render ka ADMIN_EMAIL test/placeholder email hai — woh band hai. Apna real email daalo.'
+        : 'Render me ADMIN_EMAIL set nahi hai. Apna real admin email daalo.';
+    }
+    if (serverCheck.passwordHashFormat === 'invalid' && !serverCheck.passwordConfigured) {
+      return 'ADMIN_PASSWORD_HASH galat hai. ADMIN_PASSWORD me plain password daal do.';
+    }
+    return `Is server ka admin email: ${serverCheck.primaryEmailHint}. Bilkul yahi email daalo (chhota/bada letter farak nahi padta).`;
+  })();
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-10">
@@ -99,7 +119,7 @@ const LoginGate: React.FC<{ onSuccess: (user: UserProfile) => void }> = ({ onSuc
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               className={inputClass}
-              placeholder="admin@apnabazar.in"
+              placeholder="your real admin email"
             />
           </label>
           <label className="block space-y-1">
@@ -115,11 +135,16 @@ const LoginGate: React.FC<{ onSuccess: (user: UserProfile) => void }> = ({ onSuc
             />
           </label>
           {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700">{error}</p>}
+          {error && serverHint && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-[10px] font-bold leading-relaxed text-amber-800">
+              Server check: {serverHint}
+            </p>
+          )}
           <Btn type="submit" className="w-full" loading={busy}>
             <Lock className="w-4 h-4" /> Sign in
           </Btn>
           <p className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-400">
-            <ShieldCheck className="w-3 h-3" /> HttpOnly session · rate limited · audit logged
+            <ShieldCheck className="w-3 h-3" /> HttpOnly session · stays signed in 90 days
           </p>
         </form>
       </div>
@@ -127,8 +152,39 @@ const LoginGate: React.FC<{ onSuccess: (user: UserProfile) => void }> = ({ onSuc
   );
 };
 
-const Overview: React.FC<{ metrics: AdminMetrics | null; goTo: (tab: Tab) => void }> = ({ metrics, goTo }) => (
+const Overview: React.FC<{
+  metrics: AdminMetrics | null;
+  settings: SiteSettings | null;
+  goTo: (tab: Tab) => void;
+  onToggleCheckout: (open: boolean) => void;
+}> = ({ metrics, settings, goTo, onToggleCheckout }) => (
   <div className="space-y-4">
+    {settings && (
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 ${
+          settings.maintenanceMode ? 'border-rose-200 bg-rose-50' : 'border-emerald-200 bg-emerald-50'
+        }`}
+      >
+        <div>
+          <p className={`text-sm font-black ${settings.maintenanceMode ? 'text-rose-900' : 'text-emerald-900'}`}>
+            Checkout is {settings.maintenanceMode ? 'closed' : 'open'}
+          </p>
+          <p className={`text-[11px] ${settings.maintenanceMode ? 'text-rose-800' : 'text-emerald-800'}`}>
+            {settings.maintenanceMode
+              ? 'Naye orders band hain. Website browse kar sakti hai.'
+              : 'Customers abhi order kar sakte hain.'}
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Btn size="sm" variant="success" disabled={!settings.maintenanceMode} onClick={() => onToggleCheckout(true)}>
+            Open checkout
+          </Btn>
+          <Btn size="sm" variant="danger" disabled={settings.maintenanceMode} onClick={() => onToggleCheckout(false)}>
+            Closed checkout
+          </Btn>
+        </div>
+      </div>
+    )}
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {[
         { label: 'Total orders', value: metrics?.totalOrders ?? 0, tab: 'orders' as Tab },
@@ -191,6 +247,26 @@ export const AdminPanel: React.FC = () => {
     }
   };
 
+  const loadSettings = async () => {
+    try {
+      const settingsData = await adminApi.settings();
+      setSettings(settingsData.settings);
+    } catch {
+      /* settings are optional */
+    }
+  };
+
+  const toggleCheckout = async (open: boolean) => {
+    try {
+      const fresh = await adminApi.settings();
+      const data = await adminApi.updateSettings({ ...fresh.settings, maintenanceMode: !open });
+      setSettings(data.settings);
+      notify(open ? 'Checkout open ho gaya — customers order kar sakte hain.' : 'Checkout band — naye orders pause ho gaye.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not change checkout status.', 'error');
+    }
+  };
+
   useEffect(() => {
     let mounted = true;
     adminApi
@@ -201,12 +277,7 @@ export const AdminPanel: React.FC = () => {
         setConfigured(data.configured);
         if (data.user.role === 'admin') {
           await loadMetrics();
-          try {
-            const settingsData = await adminApi.settings();
-            if (mounted) setSettings(settingsData.settings);
-          } catch {
-            /* settings are optional */
-          }
+          await loadSettings();
         }
       })
       .catch(() => undefined)
@@ -235,6 +306,7 @@ export const AdminPanel: React.FC = () => {
   }, [isAdmin]);
 
   useLiveRefresh(loadMetrics, Boolean(isAdmin));
+  useLiveRefresh(loadSettings, Boolean(isAdmin));
 
   const logout = async () => {
     try {
@@ -339,7 +411,9 @@ export const AdminPanel: React.FC = () => {
           </div>
 
           <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
-            {tab === 'overview' && <Overview metrics={metrics} goTo={setTab} />}
+            {tab === 'overview' && (
+              <Overview metrics={metrics} settings={settings} goTo={setTab} onToggleCheckout={toggleCheckout} />
+            )}
             {tab === 'products' && <ProductsAdmin />}
             {tab === 'content' && <ContentAdmin />}
             {tab === 'inventory' && <InventoryAdmin />}

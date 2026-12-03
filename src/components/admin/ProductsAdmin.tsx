@@ -269,6 +269,12 @@ export const ProductsAdmin: React.FC = () => {
         hindiName: current.hindiName.trim() ? current.hindiName : data.copy.hindiName,
         description: data.copy.description || current.description,
         highlights: data.copy.highlights.length ? data.copy.highlights.join('\n') : current.highlights,
+        specifications:
+          current.specifications.some((spec) => spec.label.trim() || spec.value.trim())
+            ? current.specifications
+            : data.copy.specifications.length
+              ? data.copy.specifications
+              : current.specifications,
         discountPercent:
           Number(current.discountPercent) > 0
             ? current.discountPercent

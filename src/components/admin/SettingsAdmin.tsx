@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Save, Store, ShieldAlert } from 'lucide-react';
+import { Palette, Save, Store, Power } from 'lucide-react';
 import type { Product } from '../../types';
 import { adminApi, type SiteSettings } from './adminApi';
-import { Btn, Field, ImageUploader, ToastView, Toggle, inputClass, useToast } from './AdminUI';
+import { Btn, Field, ImageUploader, ToastView, inputClass, useToast } from './AdminUI';
 
 const DEFAULT_FORM: SiteSettings = {
   logoUrl: '',
@@ -18,6 +18,9 @@ const DEFAULT_FORM: SiteSettings = {
   featuredProductIds: [],
   announcement: '',
   maintenanceMode: false,
+  themePrimaryColor: '#0f172a',
+  themeAccentColor: '#f59e0b',
+  themeSurfaceColor: '#ffffff',
 };
 
 export const SettingsAdmin: React.FC = () => {
@@ -26,6 +29,7 @@ export const SettingsAdmin: React.FC = () => {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [statusSaving, setStatusSaving] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -61,12 +65,51 @@ export const SettingsAdmin: React.FC = () => {
     }
   };
 
+  const setCheckout = async (open: boolean) => {
+    setStatusSaving(true);
+    try {
+      const data = await adminApi.updateSettings({ ...form, maintenanceMode: !open });
+      setForm({ ...DEFAULT_FORM, ...data.settings });
+      notify(open ? 'Checkout open — customers ab order kar sakte hain.' : 'Checkout closed — naye orders pause ho gaye.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not change checkout status.', 'error');
+    } finally {
+      setStatusSaving(false);
+    }
+  };
+
   if (loading) {
     return <div className="py-16 text-center text-sm font-bold text-slate-400">Loading settings…</div>;
   }
 
   return (
     <div className="space-y-4">
+      <div
+        className={`rounded-2xl border p-4 ${
+          form.maintenanceMode ? 'border-rose-200 bg-rose-50' : 'border-emerald-200 bg-emerald-50'
+        }`}
+      >
+        <p
+          className={`flex items-center gap-1.5 text-sm font-black ${
+            form.maintenanceMode ? 'text-rose-900' : 'text-emerald-900'
+          }`}
+        >
+          <Power className="h-4 w-4" /> Checkout is {form.maintenanceMode ? 'CLOSED' : 'OPEN'}
+        </p>
+        <p className={`mt-1 text-[11px] ${form.maintenanceMode ? 'text-rose-800' : 'text-emerald-800'}`}>
+          Open = customers can place orders. Closed = naye orders band ho jayenge, website dekh sakte hain,
+          admin panel chalta rahega.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Btn variant="success" onClick={() => setCheckout(true)} disabled={!form.maintenanceMode} loading={statusSaving && form.maintenanceMode}>
+            <Power className="h-4 w-4" /> Open checkout
+          </Btn>
+          <Btn variant="danger" onClick={() => setCheckout(false)} disabled={form.maintenanceMode} loading={statusSaving && !form.maintenanceMode}>
+            <Power className="h-4 w-4" /> Closed checkout
+          </Btn>
+        </div>
+      </div>
+
       <div className="rounded-2xl border border-slate-200 bg-white p-4">
         <p className="flex items-center gap-1.5 text-sm font-black text-slate-900">
           <Store className="h-4 w-4 text-amber-500" /> Branding &amp; logos
@@ -158,15 +201,37 @@ export const SettingsAdmin: React.FC = () => {
         </div>
       </div>
 
-      <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
-        <p className="flex items-center gap-1.5 text-sm font-black text-amber-900">
-          <ShieldAlert className="h-4 w-4" /> Maintenance mode
+      <div className="rounded-2xl border border-slate-200 bg-white p-4">
+        <p className="flex items-center gap-1.5 text-sm font-black text-slate-900">
+          <Palette className="h-4 w-4 text-rose-500" /> Store theme colours
         </p>
-        <p className="mt-1 text-[11px] text-amber-800">
-          When enabled, storefront ordering is paused. The admin panel keeps working.
+        <p className="mt-1 text-[11px] text-slate-500">
+          Ye colours storefront theme API me jaate hain. Badalne par website turant naye colour use karti hai.
         </p>
-        <div className="mt-2">
-          <Toggle checked={form.maintenanceMode} onChange={(value) => set('maintenanceMode', value)} label="Pause storefront ordering" />
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          {(
+            [
+              ['themePrimaryColor', 'Primary (header/buttons)'],
+              ['themeAccentColor', 'Accent (offers/highlights)'],
+              ['themeSurfaceColor', 'Page background'],
+            ] as const
+          ).map(([key, label]) => (
+            <Field key={key} label={label}>
+              <div className="flex items-center gap-2">
+                <input
+                  type="color"
+                  value={form[key] || '#ffffff'}
+                  onChange={(event) => set(key, event.target.value)}
+                  className="h-9 w-14 rounded-lg border border-slate-300"
+                />
+                <input
+                  value={form[key] || ''}
+                  onChange={(event) => set(key, event.target.value)}
+                  className={inputClass}
+                />
+              </div>
+            </Field>
+          ))}
         </div>
       </div>
 

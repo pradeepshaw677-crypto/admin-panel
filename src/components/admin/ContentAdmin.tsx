@@ -155,6 +155,23 @@ const SCHEMAS: Record<ContentKind, KindSchema> = {
       { key: 'categoryId', label: 'Fallback category ID', type: 'text' },
     ],
   },
+  sections: {
+    label: 'Page blocks (above/below banner)',
+    addLabel: 'Add block',
+    titleKey: 'title',
+    imageKey: 'image',
+    fields: [
+      { key: 'id', label: 'Block ID', type: 'text', hint: 'Letters, numbers, - and _ only' },
+      { key: 'title', label: 'Block title', type: 'text' },
+      { key: 'subtitle', label: 'Subtitle / offer line', type: 'text' },
+      { key: 'badge', label: 'Small badge', type: 'text', hint: 'e.g. NEW, LIMITED, 50% OFF' },
+      { key: 'placement', label: 'Placement', type: 'select', options: ['above_banner', 'below_banner'] },
+      { key: 'link', label: 'Link (URL or product/category id)', type: 'text' },
+      { key: 'image', label: 'Block image', type: 'image' },
+      { key: 'bgColor', label: 'Background colour', type: 'color' },
+      { key: 'textColor', label: 'Text colour', type: 'color' },
+    ],
+  },
 };
 
 const FOLDER_BY_KIND: Record<ContentKind, string> = {
@@ -165,6 +182,7 @@ const FOLDER_BY_KIND: Record<ContentKind, string> = {
   categories: 'categories',
   fabrics: 'fabrics',
   looks: 'looks',
+  sections: 'banners',
 };
 
 const emptyDraft = (kind: ContentKind): Record<string, unknown> => {
@@ -188,6 +206,19 @@ const emptyDraft = (kind: ContentKind): Record<string, unknown> => {
       image: '',
       targetProductId: '',
       categoryId: '',
+    };
+  }
+  if (kind === 'sections') {
+    return {
+      id: '',
+      title: '',
+      subtitle: '',
+      badge: '',
+      placement: 'above_banner',
+      link: '',
+      image: '',
+      bgColor: '#0f172a',
+      textColor: '#ffffff',
     };
   }
   if (kind === 'banners') {
@@ -241,6 +272,7 @@ export const ContentAdmin: React.FC = () => {
     categories: [],
     fabrics: [],
     looks: [],
+    sections: [],
   });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -268,6 +300,7 @@ export const ContentAdmin: React.FC = () => {
         categories: data.content.categories || [],
         fabrics: data.content.fabrics || [],
         looks: data.content.looks || [],
+        sections: data.content.sections || [],
       });
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes('401')) {

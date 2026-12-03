@@ -121,14 +121,10 @@ export const AutomationAdmin: React.FC = () => {
     return <div className="py-16 text-center text-sm font-bold text-slate-400">Loading automation…</div>;
   }
 
-  const securityChecks = security
+  const securityChecks: Array<{ label: string; ok: boolean; hint?: string }> = security
     ? [
         { label: 'Production mode (Secure cookie + HTTPS)', ok: security.production },
-        {
-          label: 'Password stored as scrypt hash',
-          ok: security.passwordHashed,
-          hint: security.passwordHashed ? undefined : 'ADMIN_PASSWORD ki jagah ADMIN_PASSWORD_HASH use karo',
-        },
+        { label: 'Admin password configured', ok: security.passwordConfigured },
         { label: 'Admin email allowlist', ok: security.emailAllowlist },
         { label: 'Turso cloud database', ok: security.database === 'turso' },
         { label: 'Cloudinary signed uploads', ok: security.cloudinary },

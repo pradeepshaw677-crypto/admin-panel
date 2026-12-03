@@ -35,7 +35,15 @@ async function adminRequest<T>(url: string, init: RequestInit = {}): Promise<T> 
   return data as T;
 }
 
-export type ContentKind = 'banners' | 'deals' | 'coupons' | 'brands' | 'categories' | 'fabrics' | 'looks';
+export type ContentKind =
+  | 'banners'
+  | 'deals'
+  | 'coupons'
+  | 'brands'
+  | 'categories'
+  | 'fabrics'
+  | 'looks'
+  | 'sections';
 
 export interface ContentItem {
   id: string;
@@ -58,6 +66,9 @@ export interface SiteSettings {
   featuredProductIds: string[];
   announcement: string;
   maintenanceMode: boolean;
+  themePrimaryColor: string;
+  themeAccentColor: string;
+  themeSurfaceColor: string;
 }
 
 export interface AdminUser {
@@ -134,6 +145,7 @@ export interface AiProductCopy {
   hindiName: string;
   description: string;
   highlights: string[];
+  specifications: Array<{ label: string; value: string }>;
   seoTitle: string;
   metaDescription: string;
   tags: string[];
@@ -172,6 +184,19 @@ export interface SecurityStatus {
   liveUpdates: boolean;
 }
 
+export interface AuthStatus {
+  environment: string;
+  configured: boolean;
+  emailConfigured: boolean;
+  primaryEmailHint: string;
+  allowlistSize: number;
+  ignoredEmailCount: number;
+  passwordConfigured: boolean;
+  passwordHashConfigured: boolean;
+  passwordHashFormat: 'none' | 'valid' | 'invalid';
+  sessionDays: number;
+}
+
 export interface AdminLiveEvent {
   action: string;
   at: number;
@@ -187,6 +212,9 @@ export const adminApi = {
   },
   me() {
     return adminRequest<{ user: UserProfile; configured: boolean }>('/api/admin/auth/me');
+  },
+  authStatus() {
+    return adminRequest<AuthStatus>('/api/admin/auth/status');
   },
   logout() {
     return adminRequest<{ success: boolean }>('/api/admin/auth/logout', { method: 'POST' });
