@@ -250,6 +250,31 @@ export async function initDatabase(): Promise<void> {
   await client.execute(`CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit(created_at);`);
   await client.execute(`CREATE INDEX IF NOT EXISTS idx_wallet_ledger_user ON wallet_ledger(user_id, created_at);`);
 
+  /* Cross-app realtime bus shared with the customer website. */
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS live_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scope TEXT NOT NULL DEFAULT 'site',
+      action TEXT NOT NULL,
+      payload_json TEXT,
+      created_at INTEGER NOT NULL
+    );
+  `);
+
+  /* OTP abuse throttle (website login). 3 sends -> 10 min lock, then 30 min. */
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS otp_throttle (
+      phone TEXT PRIMARY KEY,
+      sends INTEGER NOT NULL DEFAULT 0,
+      stage INTEGER NOT NULL DEFAULT 0,
+      lock_until INTEGER NOT NULL DEFAULT 0,
+      window_start INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+
+  await client.execute(`CREATE INDEX IF NOT EXISTS idx_live_events_id ON live_events(id);`);
+
   await client.execute(`
     CREATE TABLE IF NOT EXISTS returns (
       id TEXT PRIMARY KEY,

@@ -17,6 +17,7 @@ import {
 import { Order, CartItem, DeliveryAddress, UserProfile, Product, ProductReview, Coupon } from "./src/types";
 import { getSizePriceDelta } from "./src/utils/pricing";
 import { client, initDatabase } from "./src/db";
+import { attachLiveClient, publishLiveEvent, startLiveEvents } from "./server/liveEvents";
 import { initWhatsApp, sendWhatsAppMessage } from "./whatsapp";
 import {
   CLOUDINARY_MEDIA_READY,
@@ -457,22 +458,13 @@ function maskAdminEmail(email: string): string {
 /* Live admin event stream (Server-Sent Events)                        */
 /* ------------------------------------------------------------------ */
 
-const adminEventClients = new Set<Response>();
-const publicEventClients = new Set<Response>();
-const PUBLIC_EVENT_MAX_CLIENTS = 250;
-
+/**
+ * Every audited admin action is published on the shared realtime bus. Local
+ * dashboards are notified immediately, and the customer website (a separate
+ * deployment) picks it up on its next poll of `live_events`.
+ */
 function broadcastAdminEvent(action: string): void {
-  if (adminEventClients.size === 0 && publicEventClients.size === 0) return;
-  const frame = `data: ${JSON.stringify({ type: "change", action, at: Date.now() })}\n\n`;
-  for (const target of [adminEventClients, publicEventClients]) {
-    for (const client of target) {
-      try {
-        client.write(frame);
-      } catch {
-        target.delete(client);
-      }
-    }
-  }
+  void publishLiveEvent(action);
 }
 
 async function auditAdmin(req: Request, action: string, detail?: unknown): Promise<void> {
@@ -3166,79 +3158,13 @@ app.post(
  * broadcast here so open dashboards refresh without a page reload.
  */
 app.get("/api/admin/events", requireAdmin, (req, res) => {
-  res.status(200);
-  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  res.setHeader("Cache-Control", "no-store, no-cache, no-transform");
-  res.setHeader("Connection", "keep-alive");
-  res.setHeader("X-Accel-Buffering", "no");
-  res.flushHeaders();
-  res.write("retry: 4000\n\n");
-  res.write(`event: ready\ndata: ${JSON.stringify({ at: Date.now() })}\n\n`);
-  adminEventClients.add(res);
-
-  let heartbeat: NodeJS.Timeout | null = null;
-  const cleanup = () => {
-    if (heartbeat) clearInterval(heartbeat);
-    heartbeat = null;
-    adminEventClients.delete(res);
-    try {
-      res.end();
-    } catch {
-      /* socket already closed */
-    }
-  };
-
-  heartbeat = setInterval(() => {
-    try {
-      res.write(": keep-alive\n\n");
-    } catch {
-      cleanup();
-    }
-  }, 25_000);
-
-  req.on("close", cleanup);
-  req.on("error", cleanup);
+  attachLiveClient(req, res);
 });
 
 const publicEventLimiter = rateLimit({ windowMs: 60_000, max: 30, prefix: "public-events" });
 
 app.get("/api/public/events", publicEventLimiter, (req, res) => {
-  if (publicEventClients.size >= PUBLIC_EVENT_MAX_CLIENTS) {
-    res.status(503).json({ error: "Live updates are busy right now." });
-    return;
-  }
-  res.status(200);
-  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  res.setHeader("Cache-Control", "no-store, no-cache, no-transform");
-  res.setHeader("Connection", "keep-alive");
-  res.setHeader("X-Accel-Buffering", "no");
-  res.flushHeaders();
-  res.write("retry: 5000\n\n");
-  res.write(`event: ready\ndata: ${JSON.stringify({ at: Date.now() })}\n\n`);
-  publicEventClients.add(res);
-
-  let heartbeat: NodeJS.Timeout | null = null;
-  const cleanup = () => {
-    if (heartbeat) clearInterval(heartbeat);
-    heartbeat = null;
-    publicEventClients.delete(res);
-    try {
-      res.end();
-    } catch {
-      /* socket already closed */
-    }
-  };
-
-  heartbeat = setInterval(() => {
-    try {
-      res.write(": keep-alive\n\n");
-    } catch {
-      cleanup();
-    }
-  }, 25_000);
-
-  req.on("close", cleanup);
-  req.on("error", cleanup);
+  attachLiveClient(req, res);
 });
 
 app.get(
@@ -4733,6 +4659,7 @@ app.patch(
       }
     }
     const updated = await loadOrderForUser(orderId, "", true);
+    void publishLiveEvent("order.status", { orderId, status });
     res.json({ success: true, order: updated });
   }),
 );
@@ -4786,6 +4713,7 @@ async function startServer() {
     await initDatabase();
     await client.execute("UPDATE users SET wallet_balance = 0 WHERE wallet_balance = 200;");
     await removeTestAdminAccounts();
+    await startLiveEvents();
     console.log("Database initialised.");
   } catch (error) {
     console.error("[db] Initialisation failed:", (error as Error)?.message || error);
