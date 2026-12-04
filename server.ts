@@ -1138,6 +1138,9 @@ function mapOrderRow(row: Record<string, unknown>): Order {
       month: "short",
     })} by 7 PM`,
     otp: row.delivery_otp && deliveryOtpActive ? String(row.delivery_otp) : undefined,
+    // Admin-only field: the office needs the raw OTP to verify at handover.
+    deliveryOtp: row.delivery_otp ? String(row.delivery_otp) : undefined,
+    deliveredAt: Number(row.delivered_at) || undefined,
     cancellationAllowed: ["placed", "confirmed", "packing"].includes(status),
     trackingSteps: buildTrackingSteps(status, createdAt),
     userId: String(row.customer_id),
@@ -4060,6 +4063,7 @@ app.get(
         comments: String(row.comments || ""),
         status: String(row.status || "requested"),
         otp: String(row.otp || ""),
+        verifiedAt: Number(row.verified_at || 0) || null,
         adminNote: String(row.admin_note || ""),
         refundAmount: Number(row.refund_amount || 0),
         decidedAt: Number(row.decided_at || 0) || null,
@@ -4738,7 +4742,10 @@ app.patch(
     const existing = await loadOrderForUser(orderId, "", true);
     if (!existing) throw new HttpError(404, "Order not found.");
 
-    await client.execute({ sql: "UPDATE orders SET status = ? WHERE id = ?", args: [status, orderId] });
+    await client.execute({
+      sql: "UPDATE orders SET status = ?, delivered_at = COALESCE(?, delivered_at) WHERE id = ?",
+      args: [status, status === "delivered" ? Date.now() : null, orderId],
+    });
     if (status === "cancelled" && existing.orderStatus !== "cancelled") {
       await restoreOrderStock(existing);
       if (existing.abCoinsUsed && existing.abCoinsUsed > 0 && existing.userId) {
@@ -4803,6 +4810,154 @@ app.patch(
     const updated = await loadOrderForUser(orderId, "", true);
     void publishLiveEvent("order.status", { orderId, status });
     res.json({ success: true, order: updated });
+  }),
+);
+
+/* -------------------- Delivery OTP verification -------------------- */
+
+function otpEquals(input: string, stored: string): boolean {
+  const a = Buffer.from(input);
+  const b = Buffer.from(stored);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+app.patch(
+  "/api/admin/orders/:id/verify-otp",
+  requireAdmin,
+  noStore,
+  asyncHandler(async (req, res) => {
+    const orderId = safeId(req.params.id, 40);
+    if (!orderId) throw new HttpError(400, "Invalid order identifier.");
+    const otp = String((req.body as { otp?: unknown })?.otp ?? "").replace(/\D/g, "");
+    if (otp.length !== 6) throw new HttpError(400, "Enter the complete 6-digit delivery OTP.");
+
+    const existing = await loadOrderForUser(orderId, "", true);
+    if (!existing) throw new HttpError(404, "Order not found.");
+    if (existing.orderStatus === "delivered") {
+      throw new HttpError(409, "This order is already marked delivered.");
+    }
+    if (["cancelled", "returned"].includes(existing.orderStatus)) {
+      throw new HttpError(409, "Cancelled or returned orders cannot be delivered.");
+    }
+    if (!["placed", "confirmed", "packing", "shipped", "out_for_delivery"].includes(existing.orderStatus)) {
+      throw new HttpError(409, "This order is not in an out-for-delivery state.");
+    }
+
+    const row = await client.execute({
+      sql: "SELECT delivery_otp FROM orders WHERE id = ? LIMIT 1",
+      args: [orderId],
+    });
+    const stored = String(row.rows[0]?.delivery_otp || "");
+    if (!stored) throw new HttpError(400, "No delivery OTP exists for this order. Ask support to regenerate it.");
+    if (!otpEquals(otp, stored)) {
+      await auditAdmin(req, "order.otpFailed", { orderId });
+      throw new HttpError(400, "Incorrect delivery OTP. Please check with the customer.");
+    }
+
+    const now = Date.now();
+    await client.execute({
+      sql: "UPDATE orders SET status = 'delivered', delivered_at = ? WHERE id = ?",
+      args: [now, orderId],
+    });
+    // 50 AB Coins reward on successful OTP-verified delivery.
+    if (existing.userId) {
+      await client.execute({
+        sql: "UPDATE users SET wallet_balance = wallet_balance + 50 WHERE id = ?",
+        args: [existing.userId],
+      });
+      if (existing.appliedCoupon && existing.appliedCoupon.startsWith("AB")) {
+        const seed = existing.appliedCoupon.slice(2);
+        await client.execute({
+          sql: "UPDATE users SET wallet_balance = wallet_balance + 50 WHERE phone LIKE ? AND id != ?",
+          args: [`%${seed}`, existing.userId],
+        });
+      }
+      invalidateSessionCache(existing.userId);
+    }
+    await auditAdmin(req, "order.otpVerified", { orderId });
+    void publishLiveEvent("order.status", { orderId, status: "delivered" });
+    res.json({
+      success: true,
+      message: "Delivery OTP verified. Order marked delivered and the 5-day return countdown started.",
+      order: await loadOrderForUser(orderId, "", true),
+    });
+  }),
+);
+
+/* --------------------- Return OTP verification --------------------- */
+
+app.patch(
+  "/api/admin/returns/:id/verify-otp",
+  requireAdmin,
+  noStore,
+  asyncHandler(async (req, res) => {
+    const returnId = safeId(req.params.id, 80);
+    if (!returnId) throw new HttpError(400, "Invalid return identifier.");
+    const otp = String((req.body as { otp?: unknown })?.otp ?? "").replace(/\D/g, "");
+    if (otp.length !== 6) throw new HttpError(400, "Enter the complete 6-digit return pickup OTP.");
+
+    const existing = await client.execute({ sql: "SELECT * FROM returns WHERE id = ? LIMIT 1", args: [returnId] });
+    if (existing.rows.length === 0) throw new HttpError(404, "Return request not found.");
+    const record = existing.rows[0] as unknown as Record<string, unknown>;
+    const status = String(record.status || "requested");
+    if (status === "completed") throw new HttpError(409, "This return is already completed.");
+    if (status === "rejected") throw new HttpError(409, "This return was rejected.");
+    if (!otpEquals(otp, String(record.otp || ""))) {
+      await auditAdmin(req, "return.otpFailed", { returnId });
+      throw new HttpError(400, "Incorrect return OTP. Please check with the customer.");
+    }
+
+    const orderId = String(record.order_id);
+    const userId = String(record.user_id);
+    const order = await loadOrderForUser(orderId, "", true);
+    if (!order) throw new HttpError(404, "Linked order not found.");
+    const now = Date.now();
+    const refundAmount = roundMoney(order.totalAmount);
+    const refundCoins = clampInt(order.abCoinsUsed, 0, 1_000_000, 0);
+
+    await client.execute({
+      sql: "UPDATE returns SET status = 'completed', verified_at = ?, updated_at = ?, decided_at = ?, refund_amount = ? WHERE id = ?",
+      args: [now, now, now, refundAmount, returnId],
+    });
+    await client.execute({
+      sql: "UPDATE orders SET status = 'returned', refunded_amount = ?, refunded_at = ? WHERE id = ?",
+      args: [refundAmount, now, orderId],
+    });
+    await restoreOrderStock(order);
+    if (order.userId) {
+      await client.execute({
+        sql: "UPDATE users SET wallet_balance = MAX(0, wallet_balance - 50) WHERE id = ?",
+        args: [order.userId],
+      });
+      if (order.appliedCoupon && order.appliedCoupon.startsWith("AB")) {
+        const seed = order.appliedCoupon.slice(2);
+        await client.execute({
+          sql: "UPDATE users SET wallet_balance = MAX(0, wallet_balance - 50) WHERE phone LIKE ?",
+          args: [`%${seed}`],
+        });
+      }
+      invalidateSessionCache(order.userId);
+    }
+    if (refundCoins > 0) {
+      await adjustWallet(
+        userId,
+        refundCoins,
+        "credit",
+        "AB Coins refunded on return",
+        `Return ${returnId} verified for order ${orderId}`,
+        returnId,
+        authed(req).id,
+      );
+    }
+    await auditAdmin(req, "return.otpVerified", { returnId, orderId });
+    void publishLiveEvent("order.returned", { orderId, returnId });
+    const updated = await client.execute({ sql: "SELECT * FROM returns WHERE id = ? LIMIT 1", args: [returnId] });
+    res.json({
+      success: true,
+      message: "Return OTP verified. Pickup complete, stock restored and refund recorded.",
+      return: updated.rows[0],
+      order: await loadOrderForUser(orderId, "", true),
+    });
   }),
 );
 

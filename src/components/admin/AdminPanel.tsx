@@ -17,6 +17,9 @@ import {
   Wifi,
   WifiOff,
   Percent,
+  Images,
+  LayoutGrid,
+  Paintbrush,
 } from 'lucide-react';
 import type { UserProfile } from '../../types';
 import {
@@ -30,6 +33,9 @@ import {
 import { Btn, ToastView, inputClass, useLiveRefresh, useToast } from './AdminUI';
 import { ProductsAdmin } from './ProductsAdmin';
 import { ContentAdmin } from './ContentAdmin';
+import { LooksAdmin } from './LooksAdmin';
+import { SectionsAdmin } from './SectionsAdmin';
+import { DesignAdmin } from './DesignAdmin';
 import { InventoryAdmin, OrdersAdmin, ReturnsAdmin } from './OperationsAdmin';
 import { AuditAdmin, PeopleAdmin } from './PeopleAdmin';
 import { SettingsAdmin } from './SettingsAdmin';
@@ -39,6 +45,9 @@ type Tab =
   | 'overview'
   | 'products'
   | 'content'
+  | 'looks'
+  | 'sections'
+  | 'design'
   | 'inventory'
   | 'orders'
   | 'returns'
@@ -51,6 +60,9 @@ const TABS: Array<{ id: Tab; label: string; icon: React.ComponentType<{ classNam
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'products', label: 'Products', icon: Package },
   { id: 'content', label: 'Banners & Content', icon: Image },
+  { id: 'looks', label: 'Lookbook Looks', icon: Images },
+  { id: 'sections', label: 'Dynamic Sections', icon: LayoutGrid },
+  { id: 'design', label: 'Design Studio', icon: Paintbrush },
   { id: 'inventory', label: 'Inventory', icon: Boxes },
   { id: 'orders', label: 'Orders', icon: ShoppingBag },
   { id: 'returns', label: 'Returns & Refunds', icon: RotateCcw },
@@ -412,6 +424,9 @@ export const AdminPanel: React.FC = () => {
             )}
             {tab === 'products' && <ProductsAdmin />}
             {tab === 'content' && <ContentAdmin />}
+            {tab === 'looks' && <LooksAdmin />}
+            {tab === 'sections' && <SectionsAdmin />}
+            {tab === 'design' && <DesignAdmin />}
             {tab === 'inventory' && <InventoryAdmin />}
             {tab === 'orders' && <OrdersAdmin />}
             {tab === 'returns' && <ReturnsAdmin />}

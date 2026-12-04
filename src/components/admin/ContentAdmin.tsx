@@ -491,7 +491,9 @@ export const ContentAdmin: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-1.5">
-        {(Object.keys(SCHEMAS) as ContentKind[]).map((kind) => (
+        {(Object.keys(SCHEMAS) as ContentKind[])
+          .filter((kind) => kind !== 'looks' && kind !== 'sections')
+          .map((kind) => (
           <button
             key={kind}
             type="button"

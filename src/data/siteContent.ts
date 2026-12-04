@@ -407,6 +407,14 @@ export const DEFAULT_FABRICS: SiteFabric[] = [
   },
 ];
 
+export interface LookProduct {
+  title: string;
+  price: number;
+  discountPercent: number;
+  image: string;
+  link: string;
+}
+
 export interface SiteLook {
   id: string;
   name: string;
@@ -414,7 +422,39 @@ export interface SiteLook {
   image: string;
   targetProductId?: string;
   categoryId?: string;
+  /** "01" ... "20" badge shown on the lookbook card. */
+  sequence?: string;
+  /** Shoppable products pinned on this look. */
+  linkedProducts?: LookProduct[];
 }
+
+export interface SiteSectionItem {
+  title: string;
+  subtitle: string;
+  badge: string;
+  image: string;
+  link: string;
+  price: number;
+  discountPercent: number;
+}
+
+export interface SiteSection {
+  id: string;
+  title: string;
+  subtitle: string;
+  placement: 'above_banner' | 'below_banner';
+  layout: 'grid' | 'row';
+  columns: number;
+  bgColor: string;
+  bgGradient: string;
+  cardBorderColor: string;
+  cardBorderWidth?: number;
+  cardBgColor?: string;
+  cardRadius: number;
+  items: SiteSectionItem[];
+}
+
+export const DEFAULT_SECTIONS: SiteSection[] = [];
 
 export const DEFAULT_LOOKS: SiteLook[] = [
   {
@@ -472,7 +512,7 @@ export const DEFAULT_CONTENT: Record<ContentKind, unknown[]> = {
   categories: DEFAULT_CATEGORIES,
   fabrics: DEFAULT_FABRICS,
   looks: DEFAULT_LOOKS,
-  sections: [],
+  sections: DEFAULT_SECTIONS,
 };
 
 export interface SiteSettings {
@@ -493,6 +533,29 @@ export interface SiteSettings {
   themePrimaryColor: string;
   themeAccentColor: string;
   themeSurfaceColor: string;
+  // Card & border styler (global product / promo cards)
+  cardBorderColor: string;
+  cardBorderWidth: number;
+  cardRadius: number;
+  cardBorderStyle: string;
+  cardGlowColor: string;
+  cardGlowStrength: number;
+  cardHoverLift: number;
+  cardBgColor: string;
+  cardTextColor: string;
+  // Floating promo popup
+  popupEnabled: boolean;
+  popupCode: string;
+  popupHeadline: string;
+  popupSubtext: string;
+  popupMinOrder: number;
+  popupBgColor: string;
+  popupAccentColor: string;
+  popupTextColor: string;
+  // Lookbook
+  lookbookEnabled: boolean;
+  lookbookTitle: string;
+  lookbookSubtitle: string;
 }
 
 export const DEFAULT_SETTINGS: SiteSettings = {
@@ -513,4 +576,24 @@ export const DEFAULT_SETTINGS: SiteSettings = {
   themePrimaryColor: '#0f172a',
   themeAccentColor: '#f59e0b',
   themeSurfaceColor: '#ffffff',
+  cardBorderColor: '#e2e8f0',
+  cardBorderWidth: 1,
+  cardRadius: 22,
+  cardBorderStyle: 'solid',
+  cardGlowColor: '#f59e0b',
+  cardGlowStrength: 0,
+  cardHoverLift: 4,
+  cardBgColor: '#ffffff',
+  cardTextColor: '#0f172a',
+  popupEnabled: true,
+  popupCode: 'FASHION20',
+  popupHeadline: 'Festive Fashion Sale',
+  popupSubtext: 'Extra 20% OFF on fashion & footwear',
+  popupMinOrder: 499,
+  popupBgColor: '#0f172a',
+  popupAccentColor: '#fbbf24',
+  popupTextColor: '#ffffff',
+  lookbookEnabled: true,
+  lookbookTitle: 'Shop the Lookbook',
+  lookbookSubtitle: 'Model looks with shoppable products — swipe to explore',
 };

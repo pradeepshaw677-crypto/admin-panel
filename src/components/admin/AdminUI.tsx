@@ -286,10 +286,17 @@ export const ImageUploader: React.FC<{
         <button
           type="button"
           onClick={() => value && window.open(value, '_blank', 'noopener')}
-          className={`relative h-24 w-24 shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 ${
-            value ? 'cursor-zoom-in group' : 'cursor-default'
+          onDragOver={(event) => {
+            event.preventDefault();
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            void handleFile(event.dataTransfer.files?.[0]);
+          }}
+          className={`relative h-24 w-24 shrink-0 overflow-hidden rounded-2xl border border-dashed border-slate-300 bg-slate-50 transition hover:border-amber-400 ${
+            value ? 'cursor-zoom-in group' : 'cursor-copy'
           }`}
-          title={value ? 'Open full preview' : 'No image selected'}
+          title={value ? 'Open full preview · drag & drop to replace' : 'Drag & drop an image here'}
         >
           {value ? (
             <>
@@ -314,7 +321,7 @@ export const ImageUploader: React.FC<{
           <div className="flex flex-wrap items-center gap-2">
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-              {busy ? 'Compressing…' : 'Upload from gallery'}
+              {busy ? 'Compressing…' : 'Upload or drop image'}
               <input
                 type="file"
                 accept="image/*"

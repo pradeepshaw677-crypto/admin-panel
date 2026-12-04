@@ -84,6 +84,29 @@ export interface SiteSettings {
   themePrimaryColor: string;
   themeAccentColor: string;
   themeSurfaceColor: string;
+  // Card & border styler
+  cardBorderColor: string;
+  cardBorderWidth: number;
+  cardRadius: number;
+  cardBorderStyle: string;
+  cardGlowColor: string;
+  cardGlowStrength: number;
+  cardHoverLift: number;
+  cardBgColor: string;
+  cardTextColor: string;
+  // Floating promo popup
+  popupEnabled: boolean;
+  popupCode: string;
+  popupHeadline: string;
+  popupSubtext: string;
+  popupMinOrder: number;
+  popupBgColor: string;
+  popupAccentColor: string;
+  popupTextColor: string;
+  // Lookbook
+  lookbookEnabled: boolean;
+  lookbookTitle: string;
+  lookbookSubtitle: string;
 }
 
 export interface AdminUser {
@@ -107,6 +130,7 @@ export interface AdminReturn {
   comments: string;
   status: string;
   otp: string;
+  verifiedAt?: number | null;
   adminNote: string;
   refundAmount: number;
   decidedAt: number | null;
@@ -117,6 +141,8 @@ export interface AdminReturn {
 
 export interface AdminOrder extends Order {
   customer?: AdminUser | null;
+  deliveryOtp?: string;
+  returnOtp?: string;
 }
 
 export interface InventoryItem {
@@ -381,6 +407,18 @@ export const adminApi = {
     return adminRequest<{ success: boolean; order: Order }>(
       `/api/admin/orders/${encodeURIComponent(id)}/status`,
       { method: 'PATCH', body: JSON.stringify({ status }) },
+    );
+  },
+  verifyOrderOtp(id: string, otp: string) {
+    return adminRequest<{ success: boolean; message: string; order: Order }>(
+      `/api/admin/orders/${encodeURIComponent(id)}/verify-otp`,
+      { method: 'PATCH', body: JSON.stringify({ otp }) },
+    );
+  },
+  verifyReturnOtp(id: string, otp: string) {
+    return adminRequest<{ success: boolean; message: string; order: Order }>(
+      `/api/admin/returns/${encodeURIComponent(id)}/verify-otp`,
+      { method: 'PATCH', body: JSON.stringify({ otp }) },
     );
   },
   refundOrder(id: string, payload: { amount?: number; restock?: boolean }) {

@@ -41,6 +41,7 @@ export const OrdersAdmin: React.FC = () => {
   const [refundTarget, setRefundTarget] = useState<AdminOrder | null>(null);
   const [refundAmount, setRefundAmount] = useState('');
   const [restock, setRestock] = useState(true);
+  const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
 
   const load = async (options: { search?: string; status?: string; silent?: boolean } = {}) => {
     if (!options.silent) setLoading(true);
@@ -72,6 +73,25 @@ export const OrdersAdmin: React.FC = () => {
       notify(`Order ${order.id} marked ${statusLabel(status)}.`);
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not update order.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const verifyOtp = async (order: AdminOrder) => {
+    const otp = String(otpInputs[order.id] || '').replace(/\D/g, '');
+    if (otp.length !== 6) {
+      notify('Enter the full 6-digit delivery OTP.', 'error');
+      return;
+    }
+    setBusyId(order.id);
+    try {
+      const data = await adminApi.verifyOrderOtp(order.id, otp);
+      setOrders((prev) => prev.map((item) => (item.id === order.id ? { ...item, ...data.order } : item)));
+      setOtpInputs((prev) => ({ ...prev, [order.id]: '' }));
+      notify('Delivery OTP verified — order moved to history and 5-day return countdown started.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'OTP verification failed.', 'error');
     } finally {
       setBusyId(null);
     }
@@ -191,6 +211,37 @@ export const OrdersAdmin: React.FC = () => {
                   <IndianRupee className="w-3.5 h-3.5" /> Refund
                 </Btn>
               </div>
+
+              {/* Delivery OTP verification */}
+              {!['delivered', 'cancelled', 'returned'].includes(order.orderStatus) && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-800">Delivery OTP</span>
+                  <span className="font-mono text-sm font-black tracking-widest text-slate-900">
+                    {order.deliveryOtp || '—'}
+                  </span>
+                  <input
+                    value={otpInputs[order.id] || ''}
+                    onChange={(event) =>
+                      setOtpInputs((prev) => ({
+                        ...prev,
+                        [order.id]: event.target.value.replace(/\D/g, '').slice(0, 6),
+                      }))
+                    }
+                    inputMode="numeric"
+                    placeholder="6-digit"
+                    className={`${inputClass} w-24 py-1.5 text-xs font-mono tracking-widest`}
+                  />
+                  <Btn size="sm" variant="success" loading={busyId === order.id} onClick={() => verifyOtp(order)}>
+                    <PackageCheck className="w-3.5 h-3.5" /> Verify &amp; mark delivered
+                  </Btn>
+                </div>
+              )}
+              {order.orderStatus === 'delivered' && order.deliveredAt && (
+                <p className="mt-2 text-[11px] font-bold text-emerald-700">
+                  OTP verified · Delivered {new Date(order.deliveredAt).toLocaleString('en-IN')} · Return window till{' '}
+                  {new Date(order.deliveredAt + 5 * 24 * 60 * 60 * 1000).toLocaleString('en-IN')}
+                </p>
+              )}
             </div>
           ))}
         </div>
@@ -238,6 +289,7 @@ export const ReturnsAdmin: React.FC = () => {
   const [adminNote, setAdminNote] = useState('');
   const [refundAmount, setRefundAmount] = useState('');
   const [refundCoins, setRefundCoins] = useState('');
+  const [returnOtpInputs, setReturnOtpInputs] = useState<Record<string, string>>({});
 
   const load = async (options: { silent?: boolean } = {}) => {
     if (!options.silent) setLoading(true);
@@ -257,6 +309,25 @@ export const ReturnsAdmin: React.FC = () => {
   }, []);
 
   useLiveRefresh(() => load({ silent: true }));
+
+  const verifyReturnOtp = async (record: AdminReturn) => {
+    const otp = String(returnOtpInputs[record.id] || '').replace(/\D/g, '');
+    if (otp.length !== 6) {
+      notify('Enter the full 6-digit return OTP.', 'error');
+      return;
+    }
+    setBusyId(record.id);
+    try {
+      await adminApi.verifyReturnOtp(record.id, otp);
+      setReturnOtpInputs((prev) => ({ ...prev, [record.id]: '' }));
+      notify('Return OTP verified — pickup completed, stock restored and refund recorded.');
+      await load();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Return OTP verification failed.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const openAction = (record: AdminReturn, status: string) => {
     setActionTarget({ record, status });
@@ -336,6 +407,35 @@ export const ReturnsAdmin: React.FC = () => {
               {record.adminNote && (
                 <p className="mt-1 text-[11px] text-slate-500">Admin note: {record.adminNote}</p>
               )}
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-purple-50 border border-purple-200 px-2.5 py-2">
+                <span className="text-[10px] font-black uppercase tracking-wider text-purple-800">Return OTP</span>
+                <span className="font-mono text-sm font-black tracking-widest text-slate-900">{record.otp || '—'}</span>
+                {record.status !== 'completed' && record.status !== 'rejected' && (
+                  <>
+                    <input
+                      value={returnOtpInputs[record.id] || ''}
+                      onChange={(event) =>
+                        setReturnOtpInputs((prev) => ({
+                          ...prev,
+                          [record.id]: event.target.value.replace(/\D/g, '').slice(0, 6),
+                        }))
+                      }
+                      inputMode="numeric"
+                      placeholder="6-digit"
+                      className={`${inputClass} w-24 py-1.5 text-xs font-mono tracking-widest`}
+                    />
+                    <Btn size="sm" variant="success" loading={busyId === record.id} onClick={() => verifyReturnOtp(record)}>
+                      <RotateCcw className="w-3.5 h-3.5" /> Verify pickup
+                    </Btn>
+                  </>
+                )}
+                {record.verifiedAt && (
+                  <span className="text-[10px] font-bold text-emerald-700">
+                    Verified {new Date(record.verifiedAt).toLocaleString('en-IN')}
+                  </span>
+                )}
+              </div>
+
               <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
                 <Btn variant="outline" size="sm" onClick={() => openAction(record, 'approved')}>
                   Approve

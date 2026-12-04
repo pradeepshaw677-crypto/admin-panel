@@ -131,6 +131,7 @@ export interface Order {
   estimatedDeliveryTime?: number;
   appliedCoupon?: string;
   otp?: string; // 6-digit delivery confirmation OTP
+  deliveryOtp?: string; // Admin-only raw OTP for handover verification
   cancellationAllowed?: boolean;
   trackingSteps?: TrackingStep[];
   userId?: string;
