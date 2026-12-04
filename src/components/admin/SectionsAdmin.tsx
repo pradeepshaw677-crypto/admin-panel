@@ -131,6 +131,23 @@ const toDraft = (item: ContentItem): SectionDraft => ({
     : [],
 });
 
+const SECTION_PRESETS: Array<{ label: string; draft: Partial<SectionDraft> }> = [
+  { label: '🔥 Top Deals for Men', draft: { title: 'Top Deals for Men', subtitle: 'Min. 60% off on men\'s fashion', placement: 'below_banner', layout: 'grid', columns: 4, bgColor: '#fff7ed' } },
+  { label: '💃 Top Deals for Women', draft: { title: 'Top Deals for Women', subtitle: 'Min. 60% off on women\'s fashion', placement: 'below_banner', layout: 'grid', columns: 4, bgColor: '#fdf2f8' } },
+  { label: '🧥 Winter Fashion Essentials', draft: { title: 'Winter Fashion Essentials', subtitle: 'Stay warm, stay stylish', placement: 'below_banner', layout: 'grid', columns: 4, bgColor: '#eff6ff' } },
+  { label: '✨ Elegant Styles for Her', draft: { title: 'Elegant Styles for Her', subtitle: 'Ethnic & party wear picks', placement: 'below_banner', layout: 'grid', columns: 4, bgColor: '#fdf2f8' } },
+  { label: '🪔 Festive Deals for Him', draft: { title: 'Festive Deals for Him', subtitle: 'Kurta, shirts & more', placement: 'below_banner', layout: 'grid', columns: 4, bgColor: '#fffbeb' } },
+  { label: '👟 Cool Kicks (Footwear)', draft: { title: 'Cool Kicks', subtitle: 'Sneakers, sandals & slippers', placement: 'below_banner', layout: 'grid', columns: 4, bgColor: '#ecfeff' } },
+  { label: "🧒 Fit for the Lil' Ones", draft: { title: "Fit for the Lil' Ones", subtitle: 'Kids fashion & essentials', placement: 'below_banner', layout: 'grid', columns: 4, bgColor: '#fefce8' } },
+  { label: '🏬 Explore Stores', draft: { title: 'Explore Stores', subtitle: 'Shop by store & collection', placement: 'below_banner', layout: 'grid', columns: 3, bgColor: '#f8fafc' } },
+  { label: '💸 Price Drops Under ₹299', draft: { title: 'Price Drops Under ₹299', subtitle: 'Steal deals under ₹299', placement: 'below_banner', layout: 'row', columns: 4, bgColor: '#fff1f2' } },
+  { label: '💸 Price Drops Under ₹399', draft: { title: 'Price Drops Under ₹399', subtitle: 'Steal deals under ₹399', placement: 'below_banner', layout: 'row', columns: 4, bgColor: '#fff1f2' } },
+  { label: '💸 Price Drops Under ₹499', draft: { title: 'Price Drops Under ₹499', subtitle: 'Steal deals under ₹499', placement: 'below_banner', layout: 'row', columns: 4, bgColor: '#fff1f2' } },
+  { label: '💸 Price Drops Under ₹599', draft: { title: 'Price Drops Under ₹599', subtitle: 'Steal deals under ₹599', placement: 'below_banner', layout: 'row', columns: 4, bgColor: '#fff1f2' } },
+  { label: '🎨 Shop with Vibe', draft: { title: 'Shop with Vibe', subtitle: 'Pick your mood', placement: 'below_banner', layout: 'row', columns: 4, bgColor: '#f5f3ff' } },
+  { label: '🏷️ Iconic Brands', draft: { title: 'Iconic Brands', subtitle: 'Top brands, top offers', placement: 'below_banner', layout: 'grid', columns: 4, bgColor: '#ffffff' } },
+];
+
 export const SectionsAdmin: React.FC = () => {
   const { toast, notify } = useToast();
   const [sections, setSections] = useState<ContentItem[]>([]);
@@ -142,6 +159,7 @@ export const SectionsAdmin: React.FC = () => {
   const [draftActive, setDraftActive] = useState(true);
   const [draftOrder, setDraftOrder] = useState('0');
   const [deleteTarget, setDeleteTarget] = useState<ContentItem | null>(null);
+  const [presetLabel, setPresetLabel] = useState('');
 
   const ordered = useMemo(
     () => [...sections].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || String(a.id).localeCompare(String(b.id))),
@@ -170,6 +188,17 @@ export const SectionsAdmin: React.FC = () => {
   }, []);
 
   useLiveRefresh(() => load(true));
+
+  const applyPreset = (label: string) => {
+    const preset = SECTION_PRESETS.find((entry) => entry.label === label);
+    if (!preset) return;
+    setEditingId(null);
+    setDraft({ ...emptyDraft(), ...preset.draft });
+    setDraftActive(true);
+    setDraftOrder(String(maxOrder() + 1));
+    setPresetLabel('');
+    setEditorOpen(true);
+  };
 
   const openCreate = () => {
     setEditingId(null);
@@ -323,6 +352,19 @@ export const SectionsAdmin: React.FC = () => {
           <Btn variant="outline" size="sm" onClick={() => load()} loading={loading}>
             <RefreshCw className="w-3.5 h-3.5" /> Refresh
           </Btn>
+          <select
+            value={presetLabel}
+            onChange={(event) => applyPreset(event.target.value)}
+            className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 cursor-pointer"
+            title="Quick-create a ready section"
+          >
+            <option value="">Quick add preset…</option>
+            {SECTION_PRESETS.map((preset) => (
+              <option key={preset.label} value={preset.label}>
+                {preset.label}
+              </option>
+            ))}
+          </select>
           <Btn size="sm" onClick={openCreate}>
             <Plus className="w-3.5 h-3.5" /> Add section
           </Btn>
