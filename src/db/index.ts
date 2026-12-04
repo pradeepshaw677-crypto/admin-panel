@@ -379,6 +379,7 @@ export async function initDatabase(): Promise<void> {
   await ensureColumn('orders', 'refunded_at', 'INTEGER');
   await ensureColumn('returns', 'admin_note', 'TEXT');
   await ensureColumn('returns', 'refund_amount', 'REAL DEFAULT 0');
+  await ensureColumn('returns', 'refund_coins', 'INTEGER DEFAULT 0');
   await ensureColumn('returns', 'decided_at', 'INTEGER');
 
   await client.execute(`CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);`);

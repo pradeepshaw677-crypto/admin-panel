@@ -149,6 +149,9 @@ export interface Order {
   returnReason?: string;
   returnComments?: string;
   returnRequestedAt?: number;
+  refundedAmount?: number;
+  refundedAt?: number;
+  refundedCoins?: number;
   deliveryRider?: {
     name: string;
     phone: string;

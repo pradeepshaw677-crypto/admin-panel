@@ -1,5 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, Search, PackageCheck, RotateCcw, IndianRupee, Boxes } from 'lucide-react';
+import {
+  RefreshCw,
+  Search,
+  PackageCheck,
+  RotateCcw,
+  IndianRupee,
+  Boxes,
+  MapPin,
+  Phone,
+  Mail,
+  ExternalLink,
+  Wallet,
+  XCircle,
+} from 'lucide-react';
 import { adminApi, type AdminOrder, type AdminReturn, type InventoryItem } from './adminApi';
 import {
   Btn,
@@ -20,10 +33,86 @@ const ORDER_STATUSES: Array<{ value: string; label: string; tone: 'slate' | 'amb
   { value: 'shipped', label: 'Shipped', tone: 'blue' },
   { value: 'out_for_delivery', label: 'Out for delivery', tone: 'amber' },
   { value: 'delivered', label: 'Delivered', tone: 'green' },
+  { value: 'return_requested', label: 'Return requested', tone: 'rose' },
   { value: 'return_pickup_scheduled', label: 'Return pickup', tone: 'rose' },
   { value: 'returned', label: 'Returned', tone: 'rose' },
   { value: 'cancelled', label: 'Cancelled', tone: 'slate' },
 ];
+
+const OTP_VERIFIABLE_STATUSES = ['placed', 'confirmed', 'packing', 'shipped', 'out_for_delivery'];
+
+const emptyOtp = (): string[] => ['', '', '', '', '', ''];
+
+const OtpBoxes: React.FC<{
+  value: string[];
+  onChange: (next: string[]) => void;
+  disabled?: boolean;
+}> = ({ value, onChange, disabled }) => (
+  <div className="flex items-center gap-1.5">
+    {Array.from({ length: 6 }).map((_, index) => (
+      <input
+        key={index}
+        value={value[index] || ''}
+        onChange={(event) => {
+          const char = event.target.value.replace(/\D/g, '').slice(-1);
+          const next = [...value];
+          next[index] = char;
+          onChange(next);
+          if (char) {
+            const sibling = event.target.nextElementSibling as HTMLInputElement | null;
+            sibling?.focus();
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Backspace' && !value[index] && index > 0) {
+            const previous = (event.target as HTMLInputElement)
+              .previousElementSibling as HTMLInputElement | null;
+            previous?.focus();
+          }
+        }}
+        onPaste={(event) => {
+          const text = event.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+          if (!text) return;
+          event.preventDefault();
+          onChange([...text.split(''), ...Array(6).fill('')].slice(0, 6));
+        }}
+        onFocus={(event) => event.target.select()}
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        maxLength={1}
+        disabled={disabled}
+        aria-label={`OTP digit ${index + 1}`}
+        className="h-10 w-9 rounded-lg border border-slate-300 bg-white text-center font-mono text-lg font-black text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 disabled:bg-slate-100"
+      />
+    ))}
+  </div>
+);
+
+const TotalRow: React.FC<{ label: string; value: number; strong?: boolean; negative?: boolean }> = ({
+  label,
+  value,
+  strong,
+  negative,
+}) => (
+  <div className="flex items-center justify-between gap-2">
+    <span>{label}</span>
+    <span className={strong ? 'text-sm font-black text-slate-900' : 'font-bold text-slate-700'}>
+      {negative && value ? '−' : ''}₹{Math.abs(value).toLocaleString('en-IN')}
+    </span>
+  </div>
+);
+
+const fullAddressText = (address: AdminOrder['address']): string =>
+  [
+    address.streetAddress,
+    address.landmark,
+    address.area,
+    address.city,
+    address.state,
+    address.pincode,
+  ]
+    .filter(Boolean)
+    .join(', ');
 
 const statusTone = (status: string) =>
   ORDER_STATUSES.find((entry) => entry.value === status)?.tone || 'slate';
@@ -41,7 +130,7 @@ export const OrdersAdmin: React.FC = () => {
   const [refundTarget, setRefundTarget] = useState<AdminOrder | null>(null);
   const [refundAmount, setRefundAmount] = useState('');
   const [restock, setRestock] = useState(true);
-  const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
+  const [otpInputs, setOtpInputs] = useState<Record<string, string[]>>({});
 
   const load = async (options: { search?: string; status?: string; silent?: boolean } = {}) => {
     if (!options.silent) setLoading(true);
@@ -79,7 +168,7 @@ export const OrdersAdmin: React.FC = () => {
   };
 
   const verifyOtp = async (order: AdminOrder) => {
-    const otp = String(otpInputs[order.id] || '').replace(/\D/g, '');
+    const otp = (otpInputs[order.id] || []).join('').replace(/\D/g, '');
     if (otp.length !== 6) {
       notify('Enter the full 6-digit delivery OTP.', 'error');
       return;
@@ -88,7 +177,7 @@ export const OrdersAdmin: React.FC = () => {
     try {
       const data = await adminApi.verifyOrderOtp(order.id, otp);
       setOrders((prev) => prev.map((item) => (item.id === order.id ? { ...item, ...data.order } : item)));
-      setOtpInputs((prev) => ({ ...prev, [order.id]: '' }));
+      setOtpInputs((prev) => ({ ...prev, [order.id]: emptyOtp() }));
       notify('Delivery OTP verified — order moved to history and 5-day return countdown started.');
     } catch (error) {
       notify(error instanceof Error ? error.message : 'OTP verification failed.', 'error');
@@ -132,7 +221,7 @@ export const OrdersAdmin: React.FC = () => {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             onKeyDown={(event) => event.key === 'Enter' && load()}
-            placeholder="Search order ID, customer email or mobile"
+            placeholder="Search order ID, name, phone, email, address, pincode or product"
             className={`${inputClass} pl-9`}
           />
         </div>
@@ -160,90 +249,266 @@ export const OrdersAdmin: React.FC = () => {
         <EmptyState title="No orders found" hint="New customer orders appear here instantly." />
       ) : (
         <div className="space-y-3">
-          {orders.map((order) => (
-            <div key={order.id} className="rounded-2xl border border-slate-200 bg-white p-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <p className="text-sm font-black text-slate-900">
-                    {order.id}
-                    <span className="ml-2 text-[11px] font-bold text-slate-400">
-                      {new Date(order.createdAt).toLocaleString('en-IN')}
-                    </span>
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    {order.customer?.name || order.address.fullName} · {order.customer?.email || 'no email'} ·{' '}
-                    {order.customer?.phone || order.address.phoneNumber}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="text-lg font-black text-slate-900">₹{order.totalAmount}</p>
-                  <div className="flex items-center justify-end gap-1">
-                    <StatusPill label={statusLabel(order.orderStatus)} tone={statusTone(order.orderStatus)} />
-                    <StatusPill label={order.paymentMethod.toUpperCase()} tone="slate" />
+          {orders.map((order) => {
+            const phone = order.customer?.phone || order.address.phoneNumber;
+            const email = order.customer?.email;
+            const fullAddress = fullAddressText(order.address);
+            const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+              fullAddress || order.address.city || order.id,
+            )}`;
+            const refunded = Boolean(order.refundedAt || order.refundedAmount);
+            const canVerifyOtp =
+              OTP_VERIFIABLE_STATUSES.includes(order.orderStatus) && Boolean(order.deliveryOtp);
+
+            return (
+              <div key={order.id} className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                {/* Header */}
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-sm font-black text-slate-900">{order.id}</p>
+                      <StatusPill label={statusLabel(order.orderStatus)} tone={statusTone(order.orderStatus)} />
+                      <StatusPill label={String(order.paymentMethod || 'cod').toUpperCase()} tone="slate" />
+                      <StatusPill
+                        label={`Payment ${order.paymentStatus || 'pending'}`}
+                        tone={order.paymentStatus === 'completed' ? 'green' : 'amber'}
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] font-bold text-slate-400">
+                      Placed {new Date(order.createdAt).toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-lg font-black text-slate-900">
+                      ₹{order.totalAmount.toLocaleString('en-IN')}
+                    </p>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {order.items.length} item(s)
+                    </p>
                   </div>
                 </div>
-              </div>
 
-              <p className="mt-2 line-clamp-2 text-[11px] text-slate-500">
-                {order.items.map((item) => `${item.product?.name} × ${item.quantity}`).join(', ')}
-              </p>
+                {/* Customer + address */}
+                <div className="grid gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">Customer</p>
+                    <p className="text-sm font-black text-slate-900">
+                      {order.customer?.name || order.address.fullName}
+                    </p>
+                    {phone && (
+                      <a
+                        href={`tel:${phone}`}
+                        className="flex items-center gap-1.5 text-xs font-bold text-sky-700 hover:underline"
+                      >
+                        <Phone className="w-3.5 h-3.5" /> {phone}
+                      </a>
+                    )}
+                    {email && (
+                      <p className="flex items-center gap-1.5 break-all text-xs text-slate-600">
+                        <Mail className="w-3.5 h-3.5 shrink-0" /> {email}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-slate-500">
+                      Address type:{' '}
+                      <span className="font-bold capitalize text-slate-700">
+                        {order.address.addressType || 'home'}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      Delivery address
+                    </p>
+                    <p className="text-xs font-semibold leading-relaxed text-slate-700">
+                      {order.address.streetAddress}
+                      {order.address.landmark ? `, ${order.address.landmark}` : ''}
+                      <br />
+                      {order.address.area}, {order.address.city}
+                      {order.address.state ? `, ${order.address.state}` : ''}
+                    </p>
+                    <p className="text-xs font-black text-slate-900">
+                      Pincode: <span className="font-mono">{order.address.pincode || '—'}</span>
+                    </p>
+                    <a
+                      href={mapUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-black text-sky-700 hover:underline"
+                    >
+                      <MapPin className="w-3.5 h-3.5" /> Open full location in Maps
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
 
-              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-                <select
-                  value={order.orderStatus}
-                  onChange={(event) => changeStatus(order, event.target.value)}
-                  disabled={busyId === order.id}
-                  className={`${inputClass} max-w-[190px] py-1.5 text-xs`}
-                >
-                  {ORDER_STATUSES.map((status) => (
-                    <option key={status.value} value={status.value}>{status.label}</option>
-                  ))}
-                </select>
-                <Btn
-                  variant="success"
-                  size="sm"
-                  loading={busyId === order.id}
-                  onClick={() => changeStatus(order, 'confirmed')}
-                >
-                  <PackageCheck className="w-3.5 h-3.5" /> Confirm
-                </Btn>
-                <Btn variant="outline" size="sm" onClick={() => openRefund(order)}>
-                  <IndianRupee className="w-3.5 h-3.5" /> Refund
-                </Btn>
-              </div>
+                {/* Items with images */}
+                <div className="overflow-hidden rounded-xl border border-slate-200">
+                  {order.items.map((item, index) => {
+                    const product = item.product;
+                    const unit = item.unitPrice ?? product?.price ?? 0;
+                    return (
+                      <div
+                        key={`${order.id}-${index}`}
+                        className="flex items-center gap-3 border-b border-slate-100 p-2.5 last:border-b-0"
+                      >
+                        {product?.image ? (
+                          <a
+                            href={product.image}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Open full image preview"
+                            className="shrink-0"
+                          >
+                            <img
+                              src={product.image}
+                              alt={product.name}
+                              className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-cover"
+                            />
+                          </a>
+                        ) : (
+                          <div className="flex h-14 w-14 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-400">
+                            No IMG
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-black text-slate-900">
+                            {product?.name || 'Product'}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {item.selectedSize ? `Size ${item.selectedSize} · ` : ''}
+                            {item.selectedColor ? `${item.selectedColor} · ` : ''}
+                            Qty {item.quantity} × ₹{unit.toLocaleString('en-IN')}
+                          </p>
+                        </div>
+                        <p className="text-xs font-black text-slate-900">
+                          ₹{(unit * item.quantity).toLocaleString('en-IN')}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
 
-              {/* Delivery OTP verification */}
-              {!['delivered', 'cancelled', 'returned'].includes(order.orderStatus) && (
-                <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-2">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-800">Delivery OTP</span>
-                  <span className="font-mono text-sm font-black tracking-widest text-slate-900">
-                    {order.deliveryOtp || '—'}
-                  </span>
-                  <input
-                    value={otpInputs[order.id] || ''}
-                    onChange={(event) =>
-                      setOtpInputs((prev) => ({
-                        ...prev,
-                        [order.id]: event.target.value.replace(/\D/g, '').slice(0, 6),
-                      }))
-                    }
-                    inputMode="numeric"
-                    placeholder="6-digit"
-                    className={`${inputClass} w-24 py-1.5 text-xs font-mono tracking-widest`}
-                  />
-                  <Btn size="sm" variant="success" loading={busyId === order.id} onClick={() => verifyOtp(order)}>
-                    <PackageCheck className="w-3.5 h-3.5" /> Verify &amp; mark delivered
+                {/* Totals + refund */}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1 rounded-xl bg-slate-50 p-3 text-[11px] font-semibold text-slate-600">
+                    <TotalRow label="Item total" value={order.itemTotal} />
+                    <TotalRow label="Delivery fee" value={order.deliveryFee} />
+                    <TotalRow label="Packaging" value={order.packagingFee} />
+                    {!!order.discount && <TotalRow label="Discount" value={order.discount} negative />}
+                    {!!order.coinsDiscount && (
+                      <TotalRow label="AB Coins used" value={order.coinsDiscount} negative />
+                    )}
+                    {!!order.tipAmount && <TotalRow label="Tip" value={order.tipAmount} />}
+                    <div className="border-t border-slate-200 pt-1">
+                      <TotalRow label="Total paid" value={order.totalAmount} strong />
+                    </div>
+                  </div>
+
+                  {refunded ? (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                      <p className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-700">
+                        <Wallet className="w-3.5 h-3.5" /> Refund issued
+                      </p>
+                      <p className="mt-1 text-lg font-black text-emerald-800">
+                        ₹{(order.refundedAmount || 0).toLocaleString('en-IN')}
+                      </p>
+                      {!!order.refundedCoins && (
+                        <p className="text-[11px] font-bold text-emerald-700">
+                          +{order.refundedCoins} AB Coins credited
+                        </p>
+                      )}
+                      {order.refundedAt && (
+                        <p className="text-[10px] font-semibold text-emerald-700">
+                          Refunded on {new Date(order.refundedAt).toLocaleString('en-IN')}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-slate-200 bg-white p-3">
+                      <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Refund</p>
+                      <p className="mt-1 text-xs font-semibold text-slate-500">No refund issued yet.</p>
+                      <p className="text-[11px] text-slate-400">
+                        Refundable now: ₹{order.totalAmount.toLocaleString('en-IN')}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {order.orderStatus === 'cancelled' && (
+                  <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700">
+                    <XCircle className="h-4 w-4 shrink-0" />
+                    This order was cancelled{order.refundedAt ? ' — refund already issued' : ' — issue a refund below if payment was captured'}.
+                  </div>
+                )}
+
+                {/* Delivery OTP verification */}
+                {canVerifyOtp && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[10px] font-black uppercase tracking-wider text-amber-800">
+                          Delivery OTP (6 digits)
+                        </p>
+                        <p className="font-mono text-xl font-black tracking-[0.35em] text-slate-900">
+                          {order.deliveryOtp || '—'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <OtpBoxes
+                          value={otpInputs[order.id] || emptyOtp()}
+                          onChange={(next) => setOtpInputs((prev) => ({ ...prev, [order.id]: next }))}
+                          disabled={busyId === order.id}
+                        />
+                        <Btn
+                          size="sm"
+                          variant="success"
+                          loading={busyId === order.id}
+                          onClick={() => verifyOtp(order)}
+                        >
+                          <PackageCheck className="w-3.5 h-3.5" /> Verify &amp; deliver
+                        </Btn>
+                      </div>
+                    </div>
+                    <p className="mt-1.5 text-[10px] font-semibold text-amber-700">
+                      Enter the delivered order&apos;s 6-digit OTP to mark it delivered — this starts the exact 5-day (120h) return window.
+                    </p>
+                  </div>
+                )}
+                {order.orderStatus === 'delivered' && order.deliveredAt && (
+                  <p className="text-[11px] font-bold text-emerald-700">
+                    OTP verified · Delivered {new Date(order.deliveredAt).toLocaleString('en-IN')} ·
+                    Return window till{' '}
+                    {new Date(order.deliveredAt + 5 * 24 * 60 * 60 * 1000).toLocaleString('en-IN')}
+                  </p>
+                )}
+
+                {/* Actions */}
+                <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                  <select
+                    value={order.orderStatus}
+                    onChange={(event) => changeStatus(order, event.target.value)}
+                    disabled={busyId === order.id}
+                    className={`${inputClass} max-w-[190px] py-1.5 text-xs`}
+                  >
+                    {ORDER_STATUSES.map((status) => (
+                      <option key={status.value} value={status.value}>{status.label}</option>
+                    ))}
+                  </select>
+                  <Btn
+                    variant="success"
+                    size="sm"
+                    loading={busyId === order.id}
+                    onClick={() => changeStatus(order, 'confirmed')}
+                  >
+                    <PackageCheck className="w-3.5 h-3.5" /> Confirm
+                  </Btn>
+                  <Btn variant="outline" size="sm" onClick={() => openRefund(order)}>
+                    <IndianRupee className="w-3.5 h-3.5" /> Refund
                   </Btn>
                 </div>
-              )}
-              {order.orderStatus === 'delivered' && order.deliveredAt && (
-                <p className="mt-2 text-[11px] font-bold text-emerald-700">
-                  OTP verified · Delivered {new Date(order.deliveredAt).toLocaleString('en-IN')} · Return window till{' '}
-                  {new Date(order.deliveredAt + 5 * 24 * 60 * 60 * 1000).toLocaleString('en-IN')}
-                </p>
-              )}
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -371,87 +636,221 @@ export const ReturnsAdmin: React.FC = () => {
         <EmptyState title="No return requests" hint="Customer return requests will appear here." />
       ) : (
         <div className="space-y-3">
-          {returns.map((record) => (
-            <div key={record.id} className="rounded-2xl border border-slate-200 bg-white p-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <p className="text-sm font-black text-slate-900">
-                    {record.id}
-                    <span className="ml-2 text-[11px] font-bold text-slate-400">Order {record.orderId}</span>
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    {record.customer?.name || 'Customer'} · {record.customer?.email || 'no email'} ·{' '}
-                    {record.customer?.phone || 'no phone'}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="text-sm font-black text-slate-900">₹{record.order?.totalAmount ?? 0}</p>
-                  <StatusPill
-                    label={record.status.replace('_', ' ')}
-                    tone={
-                      record.status === 'completed'
-                        ? 'green'
-                        : record.status === 'rejected'
-                        ? 'rose'
-                        : record.status === 'requested'
-                        ? 'amber'
-                        : 'blue'
-                    }
-                  />
-                </div>
-              </div>
-              <p className="mt-2 text-xs text-slate-600">
-                <strong>Reason:</strong> {record.reason}
-                {record.comments ? ` — ${record.comments}` : ''}
-              </p>
-              {record.adminNote && (
-                <p className="mt-1 text-[11px] text-slate-500">Admin note: {record.adminNote}</p>
-              )}
-              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-purple-50 border border-purple-200 px-2.5 py-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-purple-800">Return OTP</span>
-                <span className="font-mono text-sm font-black tracking-widest text-slate-900">{record.otp || '—'}</span>
-                {record.status !== 'completed' && record.status !== 'rejected' && (
-                  <>
-                    <input
-                      value={returnOtpInputs[record.id] || ''}
-                      onChange={(event) =>
-                        setReturnOtpInputs((prev) => ({
-                          ...prev,
-                          [record.id]: event.target.value.replace(/\D/g, '').slice(0, 6),
-                        }))
-                      }
-                      inputMode="numeric"
-                      placeholder="6-digit"
-                      className={`${inputClass} w-24 py-1.5 text-xs font-mono tracking-widest`}
-                    />
-                    <Btn size="sm" variant="success" loading={busyId === record.id} onClick={() => verifyReturnOtp(record)}>
-                      <RotateCcw className="w-3.5 h-3.5" /> Verify pickup
-                    </Btn>
-                  </>
-                )}
-                {record.verifiedAt && (
-                  <span className="text-[10px] font-bold text-emerald-700">
-                    Verified {new Date(record.verifiedAt).toLocaleString('en-IN')}
-                  </span>
-                )}
-              </div>
+          {returns.map((record) => {
+            const order = record.order;
+            const phone = record.customer?.phone || order?.address?.phoneNumber;
+            const email = record.customer?.email;
+            const fullAddress = order?.address ? fullAddressText(order.address) : '';
+            const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+              fullAddress || order?.address?.city || record.orderId,
+            )}`;
+            const refundIssued =
+              record.status === 'completed' || Number(record.refundAmount || 0) > 0;
 
-              <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
-                <Btn variant="outline" size="sm" onClick={() => openAction(record, 'approved')}>
-                  Approve
-                </Btn>
-                <Btn variant="outline" size="sm" onClick={() => openAction(record, 'pickup_scheduled')}>
-                  Pickup scheduled
-                </Btn>
-                <Btn variant="success" size="sm" onClick={() => openAction(record, 'completed')}>
-                  <RotateCcw className="w-3.5 h-3.5" /> Complete & refund
-                </Btn>
-                <Btn variant="danger" size="sm" onClick={() => openAction(record, 'rejected')}>
-                  Reject
-                </Btn>
+            return (
+              <div key={record.id} className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-sm font-black text-slate-900">{record.id}</p>
+                      <StatusPill
+                        label={record.status.replace('_', ' ')}
+                        tone={
+                          record.status === 'completed'
+                            ? 'green'
+                            : record.status === 'rejected'
+                            ? 'rose'
+                            : record.status === 'requested'
+                            ? 'amber'
+                            : 'blue'
+                        }
+                      />
+                      <span className="text-[11px] font-bold text-slate-400">Order {record.orderId}</span>
+                    </div>
+                    <p className="mt-1 text-[11px] font-bold text-slate-400">
+                      Requested {new Date(record.createdAt).toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-black text-slate-900">
+                      ₹{(order?.totalAmount ?? 0).toLocaleString('en-IN')}
+                    </p>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Order value</p>
+                  </div>
+                </div>
+
+                {/* Customer + address */}
+                <div className="grid gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">Customer</p>
+                    <p className="text-sm font-black text-slate-900">
+                      {record.customer?.name || order?.address?.fullName || 'Customer'}
+                    </p>
+                    {phone && (
+                      <a
+                        href={`tel:${phone}`}
+                        className="flex items-center gap-1.5 text-xs font-bold text-sky-700 hover:underline"
+                      >
+                        <Phone className="w-3.5 h-3.5" /> {phone}
+                      </a>
+                    )}
+                    {email && (
+                      <p className="flex items-center gap-1.5 break-all text-xs text-slate-600">
+                        <Mail className="w-3.5 h-3.5 shrink-0" /> {email}
+                      </p>
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">Pickup address</p>
+                    {order?.address ? (
+                      <>
+                        <p className="text-xs font-semibold leading-relaxed text-slate-700">
+                          {order.address.streetAddress}
+                          {order.address.landmark ? `, ${order.address.landmark}` : ''}
+                          <br />
+                          {order.address.area}, {order.address.city}
+                          {order.address.state ? `, ${order.address.state}` : ''}
+                        </p>
+                        <p className="text-xs font-black text-slate-900">
+                          Pincode: <span className="font-mono">{order.address.pincode || '—'}</span>
+                        </p>
+                        <a
+                          href={mapUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-black text-sky-700 hover:underline"
+                        >
+                          <MapPin className="w-3.5 h-3.5" /> Open full location in Maps
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </>
+                    ) : (
+                      <p className="text-xs text-slate-400">Order address unavailable.</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Returned items */}
+                {order?.items?.length ? (
+                  <div className="overflow-hidden rounded-xl border border-slate-200">
+                    {order.items.map((item, index) => {
+                      const product = item.product;
+                      const unit = item.unitPrice ?? product?.price ?? 0;
+                      return (
+                        <div
+                          key={`${record.id}-${index}`}
+                          className="flex items-center gap-3 border-b border-slate-100 p-2.5 last:border-b-0"
+                        >
+                          {product?.image ? (
+                            <a
+                              href={product.image}
+                              target="_blank"
+                              rel="noreferrer"
+                              title="Open full image preview"
+                              className="shrink-0"
+                            >
+                              <img
+                                src={product.image}
+                                alt={product.name}
+                                className="h-12 w-12 rounded-lg border border-slate-200 bg-white object-cover"
+                              />
+                            </a>
+                          ) : (
+                            <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-400">
+                              No IMG
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-black text-slate-900">{product?.name || 'Product'}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {item.selectedSize ? `Size ${item.selectedSize} · ` : ''}
+                              Qty {item.quantity} × ₹{unit.toLocaleString('en-IN')}
+                            </p>
+                          </div>
+                          <p className="text-xs font-black text-slate-900">
+                            ₹{(unit * item.quantity).toLocaleString('en-IN')}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
+                <p className="text-xs text-slate-600">
+                  <strong>Reason:</strong> {record.reason}
+                  {record.comments ? ` — ${record.comments}` : ''}
+                </p>
+                {record.adminNote && (
+                  <p className="text-[11px] text-slate-500">Admin note: {record.adminNote}</p>
+                )}
+
+                {refundIssued && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                    <div>
+                      <p className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-700">
+                        <Wallet className="w-3.5 h-3.5" /> Refund recorded
+                      </p>
+                      <p className="mt-0.5 text-lg font-black text-emerald-800">
+                        ₹{(record.refundAmount || 0).toLocaleString('en-IN')}
+                      </p>
+                    </div>
+                    <div className="text-right text-[11px] font-bold text-emerald-700">
+                      {!!record.refundCoins && <p>+{record.refundCoins} AB Coins credited</p>}
+                      {record.decidedAt && (
+                        <p className="text-[10px] font-semibold">
+                          on {new Date(record.decidedAt).toLocaleString('en-IN')}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 rounded-xl bg-purple-50 border border-purple-200 px-2.5 py-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-purple-800">Return OTP</span>
+                  <span className="font-mono text-sm font-black tracking-widest text-slate-900">{record.otp || '—'}</span>
+                  {record.status !== 'completed' && record.status !== 'rejected' && (
+                    <>
+                      <input
+                        value={returnOtpInputs[record.id] || ''}
+                        onChange={(event) =>
+                          setReturnOtpInputs((prev) => ({
+                            ...prev,
+                            [record.id]: event.target.value.replace(/\D/g, '').slice(0, 6),
+                          }))
+                        }
+                        inputMode="numeric"
+                        placeholder="6-digit"
+                        className={`${inputClass} w-24 py-1.5 text-xs font-mono tracking-widest`}
+                      />
+                      <Btn size="sm" variant="success" loading={busyId === record.id} onClick={() => verifyReturnOtp(record)}>
+                        <RotateCcw className="w-3.5 h-3.5" /> Verify pickup
+                      </Btn>
+                    </>
+                  )}
+                  {record.verifiedAt && (
+                    <span className="text-[10px] font-bold text-emerald-700">
+                      Verified {new Date(record.verifiedAt).toLocaleString('en-IN')}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                  <Btn variant="outline" size="sm" onClick={() => openAction(record, 'approved')}>
+                    Approve
+                  </Btn>
+                  <Btn variant="outline" size="sm" onClick={() => openAction(record, 'pickup_scheduled')}>
+                    Pickup scheduled
+                  </Btn>
+                  <Btn variant="success" size="sm" onClick={() => openAction(record, 'completed')}>
+                    <RotateCcw className="w-3.5 h-3.5" /> Complete &amp; refund
+                  </Btn>
+                  <Btn variant="danger" size="sm" onClick={() => openAction(record, 'rejected')}>
+                    Reject
+                  </Btn>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

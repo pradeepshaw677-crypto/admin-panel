@@ -133,6 +133,7 @@ export interface AdminReturn {
   verifiedAt?: number | null;
   adminNote: string;
   refundAmount: number;
+  refundCoins?: number;
   decidedAt: number | null;
   createdAt: number;
   order: (Order & { userId?: string }) | null;

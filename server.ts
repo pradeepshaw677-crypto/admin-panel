@@ -1146,6 +1146,8 @@ function mapOrderRow(row: Record<string, unknown>): Order {
     userId: String(row.customer_id),
     abCoinsUsed: Number(row.ab_coins_used) || 0,
     coinsDiscount: Number(row.coins_discount) || 0,
+    refundedAmount: Number(row.refunded_amount) || 0,
+    refundedAt: Number(row.refunded_at) || undefined,
   };
 }
 
@@ -3975,11 +3977,31 @@ app.get(
       .filter((order) => {
         if (!search) return true;
         const customer = order.userId ? customers.get(order.userId) : undefined;
+        const address = order.address || ({} as typeof order.address);
+        const addressHaystack = [
+          address.fullName,
+          address.phoneNumber,
+          address.streetAddress,
+          address.landmark,
+          address.area,
+          address.city,
+          address.state,
+          address.pincode,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        const itemHaystack = order.items
+          .map((item) => item?.product?.name || "")
+          .join(" ")
+          .toLowerCase();
         return (
           order.id.toLowerCase().includes(search) ||
           (customer?.name || "").toLowerCase().includes(search) ||
           (customer?.email || "").toLowerCase().includes(search) ||
-          (customer?.phone || "").toLowerCase().includes(search)
+          (customer?.phone || "").toLowerCase().includes(search) ||
+          addressHaystack.includes(search) ||
+          itemHaystack.includes(search)
         );
       })
       .map((order) => ({ ...order, customer: order.userId ? customers.get(order.userId) || null : null }));
@@ -4066,6 +4088,7 @@ app.get(
         verifiedAt: Number(row.verified_at || 0) || null,
         adminNote: String(row.admin_note || ""),
         refundAmount: Number(row.refund_amount || 0),
+        refundCoins: Number(row.refund_coins || 0),
         decidedAt: Number(row.decided_at || 0) || null,
         createdAt: Number(row.created_at || 0),
         order: orders.get(String(row.order_id)) || null,
@@ -4112,8 +4135,8 @@ app.patch(
     const refundCoins = status === "completed" ? clampInt(body.refundCoins, 0, 1_000_000, order.abCoinsUsed || 0) : 0;
 
     await client.execute({
-      sql: "UPDATE returns SET status = ?, admin_note = ?, refund_amount = ?, decided_at = ? WHERE id = ?",
-      args: [status, adminNote, refundAmount, Date.now(), returnId],
+      sql: "UPDATE returns SET status = ?, admin_note = ?, refund_amount = ?, refund_coins = ?, decided_at = ?, updated_at = ? WHERE id = ?",
+      args: [status, adminNote, refundAmount, status === "completed" ? refundCoins : 0, Date.now(), Date.now(), returnId],
     });
 
     if (status === "rejected") {
@@ -4916,8 +4939,8 @@ app.patch(
     const refundCoins = clampInt(order.abCoinsUsed, 0, 1_000_000, 0);
 
     await client.execute({
-      sql: "UPDATE returns SET status = 'completed', verified_at = ?, updated_at = ?, decided_at = ?, refund_amount = ? WHERE id = ?",
-      args: [now, now, now, refundAmount, returnId],
+      sql: "UPDATE returns SET status = 'completed', verified_at = ?, updated_at = ?, decided_at = ?, refund_amount = ?, refund_coins = ? WHERE id = ?",
+      args: [now, now, now, refundAmount, refundCoins, returnId],
     });
     await client.execute({
       sql: "UPDATE orders SET status = 'returned', refunded_amount = ?, refunded_at = ? WHERE id = ?",
